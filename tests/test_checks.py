@@ -9,9 +9,9 @@ def settings(tmp_path, text="span_metrics:\n  enabled: true\n  extra_labels: [ht
     return config.load(tmp_path)
 
 
-def run(tmp_path, text, datasource="mimir", services=frozenset(), yaml_text=None):
+def run(tmp_path, text, datasource="mimir", services=frozenset(), yaml_text=None, span_names=frozenset()):
     cfg = settings(tmp_path) if yaml_text is None else settings(tmp_path, yaml_text)
-    return checks.check_span_metrics(Query("d.json: p (A)", datasource, text), cfg, set(services))
+    return checks.check_span_metrics(Query("d.json: p (A)", datasource, text), cfg, set(services), frozenset(span_names))
 
 
 GOOD = 'sum by (service_name) (rate(traces_span_metrics_calls{service_name="eastbay", span_kind="SPAN_KIND_SERVER", http_status_code=~"5.."}[5m]))'
@@ -86,3 +86,24 @@ def test_a_serving_service_without_an_alert_that_names_it_is_a_warning(tmp_path)
     assert checks.check_error_rates({"worker"}, found) == ([], [])
     _, warnings = checks.check_error_rates({"eastbay", "worker"}, found)
     assert warnings == ["service 'eastbay' has SERVER or CONSUMER spans but no alert rule in observability/alerts/ names it"]
+
+
+SPAN = 'sum(rate(traces_span_metrics_calls{service_name="svc", span_name="app.poll"}[5m]))'
+
+
+def test_a_span_name_a_manifest_declares_passes(tmp_path):
+    assert run(tmp_path, SPAN, services={"svc"}, span_names={"app.poll", "app.other"}) == ([], [])
+
+
+def test_a_span_name_no_manifest_declares_is_an_error(tmp_path):
+    errors, _ = run(tmp_path, SPAN.replace("app.poll", "app.pol"), services={"svc"}, span_names={"app.poll"})
+    assert len(errors) == 1
+    assert "span_name 'app.pol' is not a span any manifest in this repo declares" in errors[0]
+
+
+def test_span_names_are_not_judged_when_no_manifest_declares_a_span_or_for_regexes_and_variables(tmp_path):
+    assert run(tmp_path, SPAN.replace("app.poll", "anything")) == ([], [])
+    regex = SPAN.replace('span_name="app.poll"', 'span_name=~"app[.](poll|gone)"')
+    assert run(tmp_path, regex, span_names={"app.poll"}) == ([], [])
+    variable = SPAN.replace('span_name="app.poll"', 'span_name="$span"')
+    assert run(tmp_path, variable, span_names={"app.poll"}) == ([], [])
