@@ -14,3 +14,13 @@ SDK
 subprocess
 subprocesses
 yaml
+observability
+Grafana
+repo's
+tnoff
+LogQL
+PromQL
+TraceQL
+datasource
+uids
+md
