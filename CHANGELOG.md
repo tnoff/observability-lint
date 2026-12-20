@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0] - 2026-12-20
+
+### Changed
+
+- `check` now fails a span-metric query whose exact `span_name="..."` is not a span any manifest in the repo declares, which is how a misspelled or renamed span left an alert silent. Regexes and variables are not checked, and nothing is checked when no manifest declares a span. The README's install line was also wrong: observability-lint is not on PyPI, so `pipx run observability-lint` failed; it installs from its release tag with `pip install "git+https://github.com/tnoff/observability-lint@v0.5.0"`.
+
 ## [0.4.0] - 2026-12-20
 
 ### Changed
