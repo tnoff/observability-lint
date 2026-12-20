@@ -22,10 +22,11 @@ _TEXT_KEYS = ("expr", "query")
 
 
 class Query(NamedTuple):
-    """One query: where it is, which datasource runs it, and its text (``None`` datasource: not stated)."""
+    """One query: where it is, which datasource runs it (``None``: not stated), its text, and its file's kind."""
     where: str
     datasource: str | None
     text: str
+    kind: str = "dashboard"
 
 
 def _datasource_uid(datasource) -> str | None:
@@ -79,7 +80,7 @@ def _rule_queries(source: str, rule: dict) -> Iterator[Query]:
         uid = entry.get("datasourceUid")
         text = _text(entry.get("model", {}))
         if uid != EXPRESSION_DATASOURCE and text:
-            yield Query(f"{source}: rule '{rule.get('title', '?')}' ({entry.get('refId', '?')})", uid, text)
+            yield Query(f"{source}: rule '{rule.get('title', '?')}' ({entry.get('refId', '?')})", uid, text, "alert")
 
 
 def alert_queries(path: Path) -> list[Query]:

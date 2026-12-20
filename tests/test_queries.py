@@ -60,9 +60,9 @@ def test_alert_queries_skip_server_side_expressions_and_other_kinds(tmp_path):
     other = {"kind": "GrafanaFolder", "spec": {}}
     path.write_text(yaml.safe_dump_all([RULE_GROUP, other, None, "text"]), encoding="utf-8")
     assert queries.alert_queries(path) == [
-        queries.Query("a.yaml: rule 'High errors' (A)", "mimir", "rate(e_total[5m])"),
-        queries.Query("a.yaml: rule 'High errors' (C)", "tempo", "{ status = error }"),
-        queries.Query("a.yaml: rule '?' (?)", "mimir", "up"),
+        queries.Query("a.yaml: rule 'High errors' (A)", "mimir", "rate(e_total[5m])", "alert"),
+        queries.Query("a.yaml: rule 'High errors' (C)", "tempo", "{ status = error }", "alert"),
+        queries.Query("a.yaml: rule '?' (?)", "mimir", "up", "alert"),
     ]
 
 

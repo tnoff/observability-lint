@@ -22,3 +22,11 @@ def test_names_are_the_union_across_manifests():
 
 def test_services_come_from_service_and_the_services_map():
     assert manifests.services([{"service": "a"}, {"services": {"b": {}, "c": {}}}, {"service": 3, "services": ["x"]}, {}]) == {"a", "b", "c"}
+
+
+def test_serving_services_are_those_with_server_or_consumer_spans():
+    owned = {"service": "web", "spans": {"GET": {"kind": "server"}, "db": {"kind": ["client", "internal"]}}}
+    worker = {"services": {"sync": {"spans": ["run"]}, "smoke": {"spans": ["probe"]}, "bare": None},
+              "spans": {"run": {"kind": ["internal", "Consumer"]}, "probe": {"kind": "internal"}}}
+    batch = {"service": "batch", "spans": {"run": {"kind": "internal"}}}
+    assert manifests.serving_services([owned, worker, batch, {}]) == {"web", "sync"}
