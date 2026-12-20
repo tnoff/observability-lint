@@ -28,3 +28,14 @@ def names(manifests: list[dict]) -> dict[str, set]:
     """The metric, span and logger names every manifest declares, by section."""
     return {section: {name for manifest in manifests for name in manifest.get(section, {})}
             for section in SECTIONS}
+
+
+def services(manifests: list[dict]) -> set:
+    """The service names the manifests declare, whether as ``service:`` or as the keys of ``services:``."""
+    found = set()
+    for manifest in manifests:
+        if isinstance(manifest.get("service"), str):
+            found.add(manifest["service"])
+        if isinstance(manifest.get("services"), dict):
+            found |= set(manifest["services"])
+    return found

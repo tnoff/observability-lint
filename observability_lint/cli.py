@@ -3,7 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from observability_lint import manifests, queries
+from observability_lint import checks, config, manifests, queries
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,7 +22,24 @@ def main(argv: list[str] | None = None) -> int:
     if not found:
         print(f"no {manifests.MANIFEST} under {args.path}", file=sys.stderr)
         return 1
-    known = manifests.names([manifests.load(path) for path in found])
+    loaded = [manifests.load(path) for path in found]
+    known = manifests.names(loaded)
     print(f"{len(found)} manifest(s): " + ", ".join(f"{len(known[section])} {section}" for section in manifests.SECTIONS))
-    print(f"{len(queries.read(args.path))} quer(ies) in observability/")
-    return 0
+    try:
+        settings = config.load(args.path)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    found_queries = queries.read(args.path)
+    print(f"{len(found_queries)} quer(ies) in observability/")
+    services = manifests.services(loaded)
+    errors, warnings = [], []
+    for query in found_queries:
+        more_errors, more_warnings = checks.check_span_metrics(query, settings, services)
+        errors += more_errors
+        warnings += more_warnings
+    for warning in warnings:
+        print(f"warning: {warning}")
+    for error in errors:
+        print(f"FAIL: {error}")
+    return 1 if errors else 0
