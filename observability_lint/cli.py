@@ -3,7 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from observability_lint import manifests
+from observability_lint import manifests, queries
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,4 +24,5 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     known = manifests.names([manifests.load(path) for path in found])
     print(f"{len(found)} manifest(s): " + ", ".join(f"{len(known[section])} {section}" for section in manifests.SECTIONS))
+    print(f"{len(queries.read(args.path))} quer(ies) in observability/")
     return 0

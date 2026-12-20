@@ -1,0 +1,1 @@
+`check` now reads the queries out of `observability/`: the targets and template variables of every dashboard in `dashboards/*.json`, and the data queries of every `GrafanaAlertRuleGroup` in `alerts/*.yaml` (server-side expressions are skipped). It reports how many it found; checking them against the manifests follows.
