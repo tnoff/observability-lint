@@ -1,4 +1,6 @@
 """The command line."""
+import json
+
 import pytest
 
 from observability_lint import cli
@@ -19,3 +21,34 @@ def test_check_fails_when_there_is_no_manifest(tmp_path, capsys):
 def test_a_command_is_required():
     with pytest.raises(SystemExit):
         cli.main([])
+
+
+def repo(tmp_path, lint_yaml, expr):
+    (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  a: {}\n", encoding="utf-8")
+    folder = tmp_path / "observability"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"panels": [
+        {"title": "P", "datasource": {"uid": "mimir"}, "targets": [{"refId": "A", "expr": expr}]}]}), encoding="utf-8")
+    if lint_yaml is not None:
+        (folder / "lint.yaml").write_text(lint_yaml, encoding="utf-8")
+
+
+def test_check_fails_on_a_wrong_span_metric_and_warns_on_an_unknown_service(tmp_path, capsys):
+    repo(tmp_path, "span_metrics: {enabled: true}\n",
+         'rate(traces_span_metrics_calls_total{service_name="ghost"}[5m])')
+    assert cli.main(["check", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: d.json: P (A): 'traces_span_metrics_calls_total' is not a span metric" in out
+    assert "warning: d.json: P (A): service_name 'ghost'" in out
+
+
+def test_check_passes_a_correct_repo(tmp_path, capsys):
+    repo(tmp_path, "span_metrics: {enabled: true}\n", 'rate(traces_span_metrics_calls{service_name="eastbay"}[5m])')
+    assert cli.main(["check", str(tmp_path)]) == 0
+    assert "1 quer(ies) in observability/" in capsys.readouterr().out
+
+
+def test_check_exits_2_on_a_bad_lint_yaml(tmp_path, capsys):
+    repo(tmp_path, "span_metrics: [a]\n", "up")
+    assert cli.main(["check", str(tmp_path)]) == 2
+    assert "span_metrics must be a mapping" in capsys.readouterr().err

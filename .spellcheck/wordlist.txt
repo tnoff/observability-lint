@@ -24,3 +24,7 @@ TraceQL
 datasource
 uids
 md
+collector
+collector's
+PromQL
+backend

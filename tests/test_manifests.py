@@ -18,3 +18,7 @@ def test_names_are_the_union_across_manifests():
     first = {"spans": {"a": {}}, "metrics": {"m": {}}}
     second = {"spans": {"b": {}}, "logs": {"app": {}}}
     assert manifests.names([first, second]) == {"metrics": {"m"}, "spans": {"a", "b"}, "logs": {"app"}}
+
+
+def test_services_come_from_service_and_the_services_map():
+    assert manifests.services([{"service": "a"}, {"services": {"b": {}, "c": {}}}, {"service": 3, "services": ["x"]}, {}]) == {"a", "b", "c"}
