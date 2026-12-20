@@ -39,3 +39,26 @@ def services(manifests: list[dict]) -> set:
         if isinstance(manifest.get("services"), dict):
             found |= set(manifest["services"])
     return found
+
+
+def _kinds(spec: dict) -> set:
+    declared = spec.get("kind", [])
+    return {kind.lower() for kind in ([declared] if isinstance(declared, str) else declared)}
+
+
+def serving_services(manifests: list[dict]) -> set:
+    """The services with SERVER or CONSUMER spans: the ones whose error rate is worth an alert.
+
+    A manifest with ``service:`` owns all its spans; one with a ``services:`` map owns the spans each service lists.
+    """
+    found = set()
+    for manifest in manifests:
+        spans = manifest.get("spans", {})
+        owned = {}
+        if isinstance(manifest.get("service"), str):
+            owned[manifest["service"]] = list(spans)
+        for name, spec in (manifest.get("services") or {}).items():
+            owned[name] = list((spec or {}).get("spans", []))
+        found |= {name for name, names in owned.items()
+                  if any(_kinds(spans.get(span, {})) & {"server", "consumer"} for span in names)}
+    return found

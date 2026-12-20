@@ -65,3 +65,24 @@ def test_grouping_by_a_missing_label_is_an_error_only_when_every_series_is_a_spa
     assert run(tmp_path, "sum by (le) (rate(traces_span_metrics_duration_bucket[5m]))") == ([], [])
     assert run(tmp_path, "sum by (guild) (traces_span_metrics_calls) / on(guild) kube_x") == ([], [])
     assert run(tmp_path, "sum by (guild) ({a='b'} + traces_span_metrics_calls)") == ([], [])
+
+
+def test_a_datasource_must_be_provided_a_built_in_or_a_variable(tmp_path):
+    cfg = settings(tmp_path)
+    for uid in (None, "mimir", "tempo", "-- Mixed --", "grafana", "${DS}", "$ds", "[[ds]]"):
+        assert checks.check_datasource(Query("w", uid, "up"), cfg) == ([], [])
+    errors, _ = checks.check_datasource(Query("d.json: p (A)", "prometheus", "up"), cfg)
+    assert len(errors) == 1 and "datasource 'prometheus' is not one of" in errors[0] and "mimir" in errors[0]
+
+
+def test_a_datasource_can_be_added_in_lint_yaml(tmp_path):
+    cfg = settings(tmp_path, "datasources:\n  extra: promql\n")
+    assert checks.check_datasource(Query("w", "extra", "up"), cfg) == ([], [])
+
+
+def test_a_serving_service_without_an_alert_that_names_it_is_a_warning(tmp_path):
+    found = [Query("d", "mimir", 'rate(x{service_name="eastbay"}[5m])'),
+             Query("a", "mimir", 'rate(x{service_name="worker"}[5m]) > 1', "alert")]
+    assert checks.check_error_rates({"worker"}, found) == ([], [])
+    _, warnings = checks.check_error_rates({"eastbay", "worker"}, found)
+    assert warnings == ["service 'eastbay' has SERVER or CONSUMER spans but no alert rule in observability/alerts/ names it"]

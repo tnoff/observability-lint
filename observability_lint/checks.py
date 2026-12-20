@@ -65,3 +65,23 @@ def check_span_metrics(query, config: Config, services: set) -> tuple[list, list
     errors, warnings = _span_problems(spans, config, services)
     errors += _grouping_problems(parsed, config)
     return [f"{query.where}: {error}" for error in errors], [f"{query.where}: {warning}" for warning in warnings]
+
+
+# Datasources a dashboard can name without a uid.
+_BUILT_IN = {"-- Mixed --", "-- Grafana --", "-- Dashboard --", "grafana"}
+
+
+def check_datasource(query, config: Config) -> tuple[list, list]:
+    """A query's datasource must be one the Grafana provides (its uid is in ``datasources``), a built-in or a variable."""
+    uid = query.datasource
+    if uid is None or "$" in uid or "[[" in uid or uid in _BUILT_IN or uid in config.datasources:
+        return [], []
+    return [f"{query.where}: datasource '{uid}' is not one of {', '.join(sorted(config.datasources))}; "
+            "name it under `datasources:` in observability/lint.yaml if Grafana has it"], []
+
+
+def check_error_rates(serving: set, found: list) -> tuple[list, list]:
+    """A service with SERVER or CONSUMER spans should have an alert rule that names it (a warning, not a failure)."""
+    alerts = [query.text for query in found if query.kind == "alert"]
+    return [], [f"service '{service}' has SERVER or CONSUMER spans but no alert rule in observability/alerts/ names it"
+                for service in sorted(serving) if not any(service in text for text in alerts)]

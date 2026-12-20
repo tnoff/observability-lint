@@ -52,3 +52,21 @@ def test_check_exits_2_on_a_bad_lint_yaml(tmp_path, capsys):
     repo(tmp_path, "span_metrics: [a]\n", "up")
     assert cli.main(["check", str(tmp_path)]) == 2
     assert "span_metrics must be a mapping" in capsys.readouterr().err
+
+
+def test_check_fails_on_an_unknown_datasource_and_warns_when_a_serving_service_has_no_alert(tmp_path, capsys):
+    repo(tmp_path, "span_metrics: {enabled: true}\n", "up")
+    (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  GET:\n    kind: server\n", encoding="utf-8")
+    dashboard = tmp_path / "observability" / "dashboards" / "d.json"
+    dashboard.write_text(json.dumps({"panels": [{"title": "P", "datasource": {"uid": "elsewhere"},
+                                                 "targets": [{"refId": "A", "expr": "up"}]}]}), encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: d.json: P (A): datasource 'elsewhere' is not one of" in out
+    assert "warning: service 'eastbay' has SERVER or CONSUMER spans but no alert rule" in out
+
+
+def test_a_repo_without_observability_gets_no_alert_warnings(tmp_path, capsys):
+    (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  GET:\n    kind: server\n", encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 0
+    assert "warning" not in capsys.readouterr().out
