@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     services = manifests.services(loaded)
     errors, warnings = [], []
     for query in found_queries:
-        for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services)):
+        for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services, known["spans"])):
             errors += result[0]
             warnings += result[1]
     if (args.path / "observability").is_dir():  # a repo that has not onboarded yet has no alerts to ask for

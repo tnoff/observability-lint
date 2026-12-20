@@ -27,14 +27,18 @@ span_metrics:
 ```
 
 A query fails when it reads a metric or label that is not declared, uses a `span_kind` or `status_code` value no
-series carries (`SERVER` instead of `SPAN_KIND_SERVER`), or groups by a label span metrics lack. A `service_name`
-that no manifest declares is a warning. The file is the only source: nothing is read from the collector's own
-config, so the live reconcile against the metrics backend is what catches a repo that declares it wrongly.
+series carries (`SERVER` instead of `SPAN_KIND_SERVER`), reads an exact `span_name` that no manifest declares, or
+groups by a label span metrics lack. A `service_name` that no manifest declares is a warning. The file is the
+only source: nothing is read from the collector's own config, so the live reconcile against the metrics
+backend is what catches a repo that declares it wrongly.
 
 ## Use
 
+It is not on PyPI; install it from its release tag:
+
 ```bash
-pipx run observability-lint check .
+pip install "git+https://github.com/tnoff/observability-lint@v0.5.0"
+observability-lint check .
 ```
 
 The manifest is read as plain YAML. This tool does not import otel-contract, so it installs on its own and runs

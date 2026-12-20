@@ -28,3 +28,4 @@ collector
 collector's
 PromQL
 backend
+PyPI

@@ -27,7 +27,7 @@ def _value_problems(label: str, op: str, value: str) -> list:
     return [f"{label} {candidate!r} is not one of {', '.join(sorted(known))}" for candidate in candidates if candidate not in known]
 
 
-def _span_problems(selectors: list, config: Config, services: set) -> tuple[list, list]:
+def _span_problems(selectors: list, config: Config, services: set, span_names: set) -> tuple[list, list]:
     errors, warnings = [], []
     spans = config.span_metrics
     for selector in selectors:
@@ -39,6 +39,8 @@ def _span_problems(selectors: list, config: Config, services: set) -> tuple[list
             errors += [f"'{selector.name}': {problem}" for problem in _value_problems(label, op, value)]
             if label == "service_name" and op == "=" and services and promql.PLACEHOLDER not in value and value not in services:
                 warnings.append(f"service_name '{value}' is not a service any manifest in this repo declares")
+            if label == "span_name" and op == "=" and span_names and promql.PLACEHOLDER not in value and value not in span_names:
+                errors.append(f"'{selector.name}': span_name '{value}' is not a span any manifest in this repo declares")
     return errors, warnings
 
 
@@ -51,8 +53,12 @@ def _grouping_problems(parsed: promql.Parsed, config: Config) -> list:
     return [f"grouping by '{label}', which span metrics do not have" for label in parsed.grouping if label not in known]
 
 
-def check_span_metrics(query, config: Config, services: set) -> tuple[list, list]:
-    """Check the span-metric series a PromQL query reads against the repo's declaration of them."""
+def check_span_metrics(query, config: Config, services: set, span_names: frozenset = frozenset()) -> tuple[list, list]:
+    """Check the span-metric series a PromQL query reads against the repo's declaration of them.
+
+    ``span_names`` are the spans the manifests declare; an exact ``span_name`` outside them matches nothing. Regexes
+    are not checked, and neither is anything when no manifest declares a span.
+    """
     if config.datasources.get(query.datasource) != "promql":
         return [], []
     parsed = promql.parse(query.text)
@@ -62,7 +68,7 @@ def check_span_metrics(query, config: Config, services: set) -> tuple[list, list
         return [], []
     if not config.span_metrics.enabled:
         return [f"{query.where}: reads span metrics, but observability/lint.yaml does not set span_metrics.enabled"], []
-    errors, warnings = _span_problems(spans, config, services)
+    errors, warnings = _span_problems(spans, config, services, span_names)
     errors += _grouping_problems(parsed, config)
     return [f"{query.where}: {error}" for error in errors], [f"{query.where}: {warning}" for warning in warnings]
 
