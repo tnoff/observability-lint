@@ -1,0 +1,15 @@
+# Backstage catalog descriptor. Discovered automatically -- the portal's GitHub provider reads
+# catalog-info.yaml from the default branch of every repo the tnoff-backstage App can see.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: observability-lint
+  description: >-
+    Lints a repo's Grafana dashboards and alert rules against the telemetry.yaml manifests it ships, so a
+    renamed span or label cannot leave a panel blank or an alert silent. Installed with pipx; no runtime.
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+spec:
+  type: library
+  owner: group:default/admin
+  lifecycle: experimental

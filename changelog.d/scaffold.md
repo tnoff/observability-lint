@@ -1,0 +1,1 @@
+Added the repository scaffold: an `observability-lint check PATH` command that finds the `telemetry.yaml` manifests under a path and counts the metrics, spans and loggers they declare. The checks of `observability/` follow.

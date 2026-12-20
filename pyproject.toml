@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "observability-lint"
+dynamic = ["version"]
+description = "Lint a repo's Grafana dashboards and alert rules against the telemetry.yaml it ships"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+# Exact pins, as in the other tnoff libraries; Renovate bumps them behind this repo's CI. Nothing here imports
+# otel-contract: the manifest is read as plain YAML, so this tool installs on its own (pipx) without pytest or
+# the OpenTelemetry SDK, and runs in the CI of repos that are not Python.
+dependencies = [
+    "PyYAML==6.0.5",
+]
+
+[project.scripts]
+observability-lint = "observability_lint.cli:main"
+
+[project.optional-dependencies]
+test = [
+    "pytest==9.2.0",
+    "coverage==7.18.0",
+    "tox==4.69.1",
+    "pylint==4.2.0",
+    "bandit==1.9.4",
+]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.setuptools.packages.find]
+exclude = ["tests*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source_pkgs = ["observability_lint"]
+branch = true
+parallel = true
