@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-12-20
+
+### Changed
+
+- `check` now fails a query whose datasource is not one of the three docker-apps provides (uids `mimir`, `tempo` and Loki's; more can be added under `datasources:` in `observability/lint.yaml`; built-ins and variables are skipped), and warns when a service with SERVER or CONSUMER spans in its manifest has no alert rule that names it. The warning needs `service:` or `services:` in the manifest and is skipped for a repo with no `observability/` folder.
+
 ## [0.3.0] - 2026-12-20
 
 ### Changed
