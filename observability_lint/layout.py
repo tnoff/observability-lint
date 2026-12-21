@@ -1,0 +1,121 @@
+"""Checks of the files themselves rather than of the queries in them: uid lengths and the dashboard grid.
+
+Both are mechanical mistakes that render and apply cleanly until Grafana or Flux sees them:
+
+* A ``GrafanaAlertRuleGroup`` rule ``uid`` and a dashboard ``uid`` are limited to 40 bytes. One byte over and the
+  Operator rejects the whole group, so nothing in the folder is applied.
+* Grafana's dashboard grid is 24 columns wide. A row of panels that overlap, leave a gap or stop short of 24 columns
+  leaves a hole in the dashboard.
+
+Each function takes a parsed file and returns ``(errors, warnings)``.
+"""
+import json
+from pathlib import Path
+
+import yaml
+
+from observability_lint.queries import ALERT_GROUP_KIND, panels as walk_panels
+
+UID_LIMIT = 40
+GRID_WIDTH = 24
+# A row of n equal panels, for the hint on a row that does not fill the grid.
+_EQUAL_WIDTHS = {2: 12, 3: 8, 4: 6}
+
+
+def _uid_problem(where: str, uid) -> list:
+    if isinstance(uid, str) and len(uid.encode("utf-8")) > UID_LIMIT:
+        return [f"{where}: uid '{uid}' is {len(uid.encode('utf-8'))} bytes; the limit is {UID_LIMIT}"]
+    return []
+
+
+def check_dashboard_uid(source: str, dashboard: dict) -> tuple[list, list]:
+    """A dashboard's ``uid`` may be at most 40 bytes."""
+    return _uid_problem(source, dashboard.get("uid")), []
+
+
+def check_rule_uids(source: str, document: dict) -> tuple[list, list]:
+    """The ``uid`` of every rule of a ``GrafanaAlertRuleGroup`` may be at most 40 bytes."""
+    if document.get("kind") != ALERT_GROUP_KIND:
+        return [], []
+    errors = []
+    for rule in document.get("spec", {}).get("rules", []):
+        errors += _uid_problem(f"{source}: rule '{rule.get('title', '?')}'", rule.get("uid"))
+    return errors, []
+
+
+def _box(panel: dict):
+    """``(x, y, w, h, title)`` of a panel with a usable ``gridPos``, else ``None``."""
+    pos = panel.get("gridPos")
+    if not isinstance(pos, dict) or panel.get("type") == "row":
+        return None
+    values = [pos.get(key) for key in ("x", "y", "w", "h")]
+    if not all(isinstance(value, int) and not isinstance(value, bool) for value in values):
+        return None
+    return (*values, panel.get("title") or f"panel {panel.get('id', '?')}")
+
+
+def _row_problems(boxes: list, y: int) -> tuple[list, list]:
+    """Check the panels that start at ``y``, together with taller panels above that still occupy the row."""
+    starting = [box for box in boxes if box[1] == y]
+    occupying = sorted((box for box in boxes if box[1] == y or box[1] < y < box[1] + box[3]), key=lambda box: box[0])
+    names = ", ".join(f"'{box[4]}'" for box in starting)
+    errors, cursor = [], 0
+    for x, _, width, _, title in occupying:
+        if x < cursor:
+            errors.append(f"row at y={y}: '{title}' overlaps the panel before it (x={x}, but that one runs to {cursor})")
+        elif x > cursor:
+            errors.append(f"row at y={y}: gap of {x - cursor} column(s) before '{title}' (x={x}, previous panel ends at {cursor})")
+        cursor = max(cursor, x + width)
+    if cursor > GRID_WIDTH:
+        errors.append(f"row at y={y} runs to column {cursor}, past the {GRID_WIDTH}-column grid ({names})")
+    if errors or cursor == GRID_WIDTH:
+        return errors, []
+    hint = f"; {len(occupying)} panels are {_EQUAL_WIDTHS[len(occupying)]} wide each" if len(occupying) in _EQUAL_WIDTHS else ""
+    return [], [f"row at y={y} fills {cursor} of {GRID_WIDTH} columns ({names}){hint}"]
+
+
+def _grid_problems(panels: list) -> tuple[list, list]:
+    boxes = [box for box in map(_box, panels) if box]
+    errors, warnings = [], []
+    for y in sorted({box[1] for box in boxes}):
+        row_errors, row_warnings = _row_problems(boxes, y)
+        errors += row_errors
+        warnings += row_warnings
+    return errors, warnings
+
+
+def check_grid(source: str, dashboard: dict) -> tuple[list, list]:
+    """Panels that share a ``gridPos.y`` must sit side by side without overlap or gap and should fill 24 columns.
+
+    Overlap and gaps are errors; a row that stops short is a warning, since a short row can be meant. The panels of a
+    collapsed ``row`` panel are laid out on their own grid and are checked separately. A tall panel counts towards
+    the rows it spans, so a stack beside it is not reported as a gap.
+    """
+    errors, warnings = [], []
+    layouts = [("", dashboard.get("panels", []))]
+    layouts += [(f"row '{panel.get('title', '?')}', ", panel["panels"]) for panel in walk_panels(dashboard.get("panels", []))
+                if panel.get("type") == "row" and panel.get("panels")]
+    for label, panels in layouts:
+        found_errors, found_warnings = _grid_problems(panels)
+        errors += [f"{source}: {label}{error}" for error in found_errors]
+        warnings += [f"{source}: {label}{warning}" for warning in found_warnings]
+    return errors, warnings
+
+
+def read(root: Path) -> tuple[list, list]:
+    """Run the file checks over every dashboard and alert file under ``root``/observability."""
+    folder = root / "observability"
+    errors, warnings = [], []
+    for path in sorted((folder / "dashboards").glob("*.json")):
+        dashboard = json.loads(path.read_text(encoding="utf-8"))
+        for check in (check_dashboard_uid, check_grid):
+            found = check(path.name, dashboard)
+            errors += found[0]
+            warnings += found[1]
+    for path in sorted((folder / "alerts").glob("*.y*ml")):
+        for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if isinstance(document, dict):
+                found = check_rule_uids(path.name, document)
+                errors += found[0]
+                warnings += found[1]
+    return errors, warnings

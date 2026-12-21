@@ -70,3 +70,14 @@ def test_a_repo_without_observability_gets_no_alert_warnings(tmp_path, capsys):
     (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  GET:\n    kind: server\n", encoding="utf-8")
     assert cli.main(["check", str(tmp_path)]) == 0
     assert "warning" not in capsys.readouterr().out
+
+
+def test_check_reports_a_long_uid_and_a_short_row(tmp_path, capsys):
+    repo(tmp_path, None, "up")
+    dashboard = tmp_path / "observability" / "dashboards" / "d.json"
+    dashboard.write_text(json.dumps({"uid": "x" * 41, "panels": [{"title": "P", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 4}}]}),
+                         encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: d.json: uid" in out
+    assert "warning: d.json: row at y=0 fills 12 of 24 columns" in out
