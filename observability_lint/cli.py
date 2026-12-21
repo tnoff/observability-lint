@@ -3,7 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from observability_lint import checks, config, manifests, queries
+from observability_lint import checks, config, layout, manifests, queries
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     found_queries = queries.read(args.path)
     print(f"{len(found_queries)} quer(ies) in observability/")
     services = manifests.services(loaded)
-    errors, warnings = [], []
+    errors, warnings = layout.read(args.path)
     for query in found_queries:
         for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services, known["spans"])):
             errors += result[0]

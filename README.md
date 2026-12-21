@@ -32,12 +32,19 @@ groups by a label span metrics lack. A `service_name` that no manifest declares 
 only source: nothing is read from the collector's own config, so the live reconcile against the metrics
 backend is what catches a repo that declares it wrongly.
 
+## Uids and the dashboard grid
+
+`check` also reads the files themselves. A rule `uid` in `alerts/*.yaml` or a dashboard `uid` longer than 40 bytes is an
+error, because the Grafana Operator rejects the whole rule group. Panels are grouped by `gridPos.y`, per dashboard and
+inside each collapsed row: panels that overlap or leave a gap are an error, and a row that does not add up to 24 columns
+is a warning (two panels are 12 wide each, three are 8, four are 6). A tall panel counts towards the rows it spans.
+
 ## Use
 
 It is not on PyPI; install it from its release tag:
 
 ```bash
-pip install "git+https://github.com/tnoff/observability-lint@v0.5.0"
+pip install "git+https://github.com/tnoff/observability-lint@v0.6.0"
 observability-lint check .
 ```
 

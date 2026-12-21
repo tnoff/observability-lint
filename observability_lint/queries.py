@@ -44,15 +44,15 @@ def _text(model: dict) -> str | None:
     return None
 
 
-def _panels(panels: list) -> Iterator[dict]:
+def panels(items: list) -> Iterator[dict]:
     """Every panel, descending into collapsed rows."""
-    for panel in panels:
+    for panel in items:
         yield panel
-        yield from _panels(panel.get("panels", []))
+        yield from panels(panel.get("panels", []))
 
 
 def _panel_queries(source: str, dashboard: dict) -> Iterator[Query]:
-    for panel in _panels(dashboard.get("panels", [])):
+    for panel in panels(dashboard.get("panels", [])):
         title = panel.get("title") or f"panel {panel.get('id', '?')}"
         for target in panel.get("targets", []):
             text = _text(target)
