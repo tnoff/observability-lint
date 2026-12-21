@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.0] - 2026-12-21
+
+### Changed
+
+- `check` now fails a `GrafanaAlertRuleGroup` rule or a dashboard whose `uid` is longer than 40 bytes, which the Grafana Operator rejects for the whole group. It also checks each dashboard's grid by grouping panels on `gridPos.y`, including the panels inside a collapsed `row`: panels in a row that overlap or leave a gap are an error, and a row that does not add up to 24 columns is a warning that says what equal widths would be (12 each for two panels, 8 for three, 6 for four). A tall panel counts towards the rows it spans, so a stack beside it is not a gap. Folder uids are not checked yet, since no folder file is read.
+
 ## [0.5.0] - 2026-12-20
 
 ### Changed
