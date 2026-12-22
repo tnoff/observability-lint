@@ -53,6 +53,10 @@ observability-lint generate-rules --prefix oke-utilities --name jwks --service j
 # a dashboard for a service that runs on a schedule (no auto-refresh, every row 24 columns wide)
 observability-lint generate-dashboard --uid oke-jwks-publisher --title "JWKS Publisher" \
     --service jwks-publisher --run-span jwks_publisher.run --cadence "every 10 minutes" > observability/dashboards/jwks-publisher.json
+
+# a dashboard for a web service; --client-span gives an outgoing call (a mail send, a weather API) its own row
+observability-lint generate-dashboard --kind web --uid shop --title "Shop" --service shop \
+    --client-span shop.mail.send > observability/dashboards/shop.json
 ```
 
 The span-success rule fires when under 99% of the service's spans ended without error over `--success-window` (30m).
@@ -60,6 +64,11 @@ The spans-absent rule fires when `absent_over_time` finds no span for `--absent-
 service's cadence; the span-success rule cannot see that case, because span metrics expire 30 minutes after the last
 span and an empty result reads as healthy. Both use `noDataState: OK` (for spans-absent an empty result is the healthy
 one), `for: 0s`, notify Discord, and refuse a uid over 40 bytes. What `generate` prints passes `check`.
+
+The web dashboard counts a request as a SERVER span and a success as an HTTP status under 500, so a visitor's 404 is not
+the site failing (the collector sets that status code on the span, whichever HTTP semantic convention the service uses).
+Smoke probes are requests and are counted, because on a quiet site they are most of the traffic. It shows a week of
+history, because a small site has few requests an hour, and its rate panels use increases over an hour rather than a 5m rate.
 
 ## Use
 

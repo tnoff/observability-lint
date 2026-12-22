@@ -76,18 +76,23 @@ def _seconds(duration: str) -> int:
     return int(duration[:-1]) * units[duration[-1]]
 
 
-def _stat(title: str, description: str, expr: str, gp: dict) -> dict:
+def _stat(title: str, description: str, expr: str, gp: dict, unit: str = "percentunit", legend: str = "success rate") -> dict:
+    """A stat panel. The default is a 0 to 1 share, red below 95% and green from 99%; any other unit is a plain number."""
+    defaults = {"unit": unit, "color": {"mode": "thresholds"}}
+    if unit == "percentunit":
+        defaults.update({"min": 0, "max": 1, "decimals": 2, "thresholds": {"mode": "absolute", "steps": RATE_STEPS}})
+    else:
+        defaults.update({"decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": None}]}})
     return {"type": "stat", "title": title, "description": description, "datasource": PROMETHEUS, "gridPos": gp,
-            "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "color": {"mode": "thresholds"},
-                                         "thresholds": {"mode": "absolute", "steps": RATE_STEPS}}, "overrides": []},
+            "fieldConfig": {"defaults": defaults, "overrides": []},
             "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}, "colorMode": "value",
                         "graphMode": "area", "textMode": "auto", "justifyMode": "auto"},
-            "targets": [{"refId": "A", "datasource": PROMETHEUS, "editorMode": "code", "range": True, "expr": expr, "legendFormat": "success rate"}]}
+            "targets": [{"refId": "A", "datasource": PROMETHEUS, "editorMode": "code", "range": True, "expr": expr, "legendFormat": legend}]}
 
 
-def _timeseries(title: str, description: str, targets: list[tuple[str, str]], gp: dict) -> dict:
+def _timeseries(title: str, description: str, targets: list[tuple[str, str]], gp: dict, unit: str = "ms") -> dict:
     return {"type": "timeseries", "title": title, "description": description, "datasource": PROMETHEUS, "gridPos": gp,
-            "fieldConfig": {"defaults": {"unit": "ms", "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10,
+            "fieldConfig": {"defaults": {"unit": unit, "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 10,
                                                                    "showPoints": "auto", "spanNulls": False}}, "overrides": []},
             "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}},
             "targets": [{"refId": chr(65 + number), "datasource": PROMETHEUS, "editorMode": "code", "range": True, "expr": expr,
@@ -123,23 +128,89 @@ def scheduled_dashboard(uid: str, title: str, service: str, run_span: str, caden
                     "(milliseconds). A step that grows shows here before the run does.",
                     [("{{span_name}}", f"histogram_quantile(0.95, sum by (le, span_name) (increase({buckets}}}[30m])))")],
                     _position(12, 6, 12, 8)),
-        {"type": "table", "title": "Error Spans", "description": f"Spans from {title} that ended in error (Tempo).", "datasource": TEMPO,
-         "gridPos": _position(0, 14, 12, 9), "fieldConfig": {"defaults": {}, "overrides": []}, "options": {},
-         "targets": [{"refId": "A", "datasource": TEMPO, "queryType": "traceql", "limit": 20, "tableType": "traces",
-                      "query": f'{{resource.service.name="{service}" && status=error}}'}]},
-        {"type": "logs", "title": "Warnings and errors", "description": f"WARN and above from {title} (Loki).", "datasource": LOKI,
-         "gridPos": _position(12, 14, 12, 9), "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending"},
-         "targets": [{"refId": "A", "datasource": LOKI, "queryType": "range",
-                      "expr": f'{{{selector}}} | severity_text=~"WARN|ERROR|FATAL"'}]},
-    ]
+    ] + _error_spans_and_logs(title, service, 14)
+    return _dashboard(uid, title, service, description, panels, "now-6h")
+
+
+def _dashboard(uid: str, title: str, service: str, description: str, panels: list[dict], start: str) -> dict:
+    """Number the panels and wrap them: no auto-refresh, the app's service name as the only tag."""
     for number, panel in enumerate(panels, 1):
         panel["id"] = number
     return {"uid": uid, "title": title, "description": description, "tags": [service], "editable": True, "graphTooltip": 0,
-            "refresh": "", "schemaVersion": 42, "time": {"from": "now-6h", "to": "now"}, "timezone": "browser",
+            "refresh": "", "schemaVersion": 42, "time": {"from": start, "to": "now"}, "timezone": "browser",
             "templating": {"list": []}, "links": [],
             "annotations": {"list": [{"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": True, "hide": True,
                                       "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard"}]},
             "panels": panels}
+
+
+def _error_spans_and_logs(title: str, service: str, y: int) -> list[dict]:
+    """The Error Spans table (Tempo) beside the WARN and above log lines (Loki), 9 tall, at row ``y``."""
+    return [
+        {"type": "table", "title": "Error Spans", "description": f"Spans from {title} that ended in error (Tempo).", "datasource": TEMPO,
+         "gridPos": _position(0, y, 12, 9), "fieldConfig": {"defaults": {}, "overrides": []}, "options": {},
+         "targets": [{"refId": "A", "datasource": TEMPO, "queryType": "traceql", "limit": 20, "tableType": "traces",
+                      "query": f'{{resource.service.name="{service}" && status=error}}'}]},
+        {"type": "logs", "title": "Warnings and errors", "description": f"WARN and above from {title} (Loki).", "datasource": LOKI,
+         "gridPos": _position(12, y, 12, 9), "options": {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending"},
+         "targets": [{"refId": "A", "datasource": LOKI, "queryType": "range",
+                      "expr": f'{{service_name="{service}"}} | severity_text=~"WARN|ERROR|FATAL"'}]},
+    ]
+
+
+def web_dashboard(uid: str, title: str, service: str, description: str, client_spans: tuple[str, ...] = ()) -> dict:
+    """A dashboard for a web service, with no auto-refresh and a week of history.
+
+    Top row, over the selected range: the share of requests that did not fail with a 5xx, the request count, the spans
+    that ended in error and the p95 request duration. Then requests by route beside the status-code mix, request
+    duration by route, one row per ``client_spans`` name (calls, errors and duration of an outgoing call such as an SMTP
+    send), and the Error Spans table beside the logs.
+
+    A request is a SERVER span and a success is a status code under 500 (a 404 is the visitor's, not the site's).
+    The collector sets that status code on the span, so a service on either HTTP semantic convention reports it. Smoke
+    probes are requests too and are counted: on a quiet site they are most of the traffic.
+    """
+    if len(uid.encode("utf-8")) > UID_LIMIT:
+        raise ValueError(f"dashboard uid '{uid}' is {len(uid.encode('utf-8'))} bytes; the limit is {UID_LIMIT}")
+    server = f'service_name="{service}", span_kind="SPAN_KIND_SERVER"'
+    buckets = f"traces_span_metrics_duration_bucket{{{server}}}"
+    calls = f"traces_span_metrics_calls{{{server}}}"
+    panels = [
+        _stat("Request success rate", f"Share of {title}'s requests that did not end in a 5xx over the selected range (SERVER spans). "
+              "4xx counts as a success: a visitor's wrong URL is not the site failing.",
+              f'sum(increase(traces_span_metrics_calls{{{server}, http_status_code!~"5.."}}[$__range])) / sum(increase({calls}[$__range]))',
+              _position(0, 0, 6, 6), legend="success rate"),
+        _stat("Requests", "Requests served over the selected range, smoke probes included.", f"sum(increase({calls}[$__range]))",
+              _position(6, 0, 6, 6), unit="short", legend="requests"),
+        _stat("Spans in error", f"Spans of any kind from {title} that ended in error over the selected range.",
+              f'sum(increase(traces_span_metrics_calls{{service_name="{service}", status_code="STATUS_CODE_ERROR"}}[$__range])) or vector(0)',
+              _position(12, 0, 6, 6), unit="short", legend="errors"),
+        _stat("Request duration p95", "p95 of the request duration over the selected range, in milliseconds. The duration buckets stop at 15 s.",
+              f"histogram_quantile(0.95, sum by (le) (increase({buckets}[$__range])))", _position(18, 0, 6, 6), unit="ms", legend="p95"),
+        _timeseries("Requests by route", "Requests per hour by span name, which is the route template (never the raw path).",
+                    [("{{span_name}}", f"sum by (span_name) (increase({calls}[1h]))")], _position(0, 6, 12, 8), unit="short"),
+        _timeseries("Status codes", "Requests per hour by HTTP status code.",
+                    [("{{http_status_code}}", f"sum by (http_status_code) (increase({calls}[1h]))")], _position(12, 6, 12, 8), unit="short"),
+        _timeseries("Request duration (p50 / p95)", "From span metrics, in milliseconds, over 1 hour windows.",
+                    [("p50", f"histogram_quantile(0.5, sum by (le) (increase({buckets}[1h])))"),
+                     ("p95", f"histogram_quantile(0.95, sum by (le) (increase({buckets}[1h])))")], _position(0, 14, 12, 8)),
+        _timeseries("Request duration by route (p95)", "p95 per route, over 1 hour windows, in milliseconds.",
+                    [("{{span_name}}", f"histogram_quantile(0.95, sum by (le, span_name) (increase({buckets}[1h])))")], _position(12, 14, 12, 8)),
+    ]
+    y = 22
+    for name in client_spans:
+        selector = f'service_name="{service}", span_name="{name}"'
+        panels.append(_timeseries(f"{name}: calls and errors", f"Calls of {name} per hour, and the ones that ended in error.",
+                                  [("calls", f"sum(increase(traces_span_metrics_calls{{{selector}}}[1h]))"),
+                                   ("errors", f'sum(increase(traces_span_metrics_calls{{{selector}, status_code="STATUS_CODE_ERROR"}}[1h])) or vector(0)')],
+                                  _position(0, y, 12, 8), unit="short"))
+        panels.append(_timeseries(f"{name}: duration (p50 / p95)", f"Duration of {name}, in milliseconds, over 1 hour windows.",
+                                  [("p50", f"histogram_quantile(0.5, sum by (le) (increase(traces_span_metrics_duration_bucket{{{selector}}}[1h])))"),
+                                   ("p95", f"histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{{{selector}}}[1h])))")],
+                                  _position(12, y, 12, 8)))
+        y += 8
+    panels += _error_spans_and_logs(title, service, y)
+    return _dashboard(uid, title, service, description, panels, "now-7d")
 
 
 class _PlainDumper(yaml.SafeDumper):

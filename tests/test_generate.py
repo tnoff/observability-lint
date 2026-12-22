@@ -111,3 +111,65 @@ def test_a_bad_window_or_uid_is_exit_2_with_the_reason(capsys):
     assert "error: 'soon' is not a duration" in capsys.readouterr().err
     assert cli.main(["generate-dashboard", "--uid", "x" * 41, "--title", "T", "--service", "s", "--run-span", "r", "--cadence", "daily"]) == 2
     assert "41 bytes" in capsys.readouterr().err
+
+
+WEB = ("eastbay", "East Bay", "eastbay", "Health of the site.")
+
+
+def test_the_web_dashboard_has_no_refresh_a_week_of_history_and_rows_that_fill_the_grid():
+    dashboard = generate.web_dashboard(*WEB)
+    assert dashboard["refresh"] == "" and dashboard["time"]["from"] == "now-7d" and dashboard["tags"] == ["eastbay"]
+    assert [panel["id"] for panel in dashboard["panels"]] == list(range(1, 11))
+    assert layout.check_grid("d.json", dashboard) == ([], [])
+
+
+def test_a_request_is_a_server_span_and_a_success_is_a_status_under_500():
+    stat = generate.web_dashboard(*WEB)["panels"][0]
+    expr = stat["targets"][0]["expr"]
+    assert expr == ('sum(increase(traces_span_metrics_calls{service_name="eastbay", span_kind="SPAN_KIND_SERVER", http_status_code!~"5.."}[$__range])) / '
+                    'sum(increase(traces_span_metrics_calls{service_name="eastbay", span_kind="SPAN_KIND_SERVER"}[$__range]))')
+    assert stat["fieldConfig"]["defaults"]["unit"] == "percentunit"
+
+
+def test_each_client_span_gets_a_row_of_calls_errors_and_duration_and_the_rows_below_move_down():
+    plain = generate.web_dashboard(*WEB)
+    dashboard = generate.web_dashboard(*WEB, client_spans=("eastbay.smtp.send", "eastbay.other"))
+    titles = [panel["title"] for panel in dashboard["panels"]]
+    assert "eastbay.smtp.send: calls and errors" in titles and "eastbay.other: duration (p50 / p95)" in titles
+    assert len(dashboard["panels"]) == len(plain["panels"]) + 4
+    assert [panel["gridPos"]["y"] for panel in dashboard["panels"] if panel["title"] == "Error Spans"] == [38]
+    assert layout.check_grid("d.json", dashboard) == ([], [])
+
+
+def test_the_web_dashboard_passes_check_with_a_manifest_that_declares_the_client_span(tmp_path, capsys):
+    (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  eastbay.smtp.send: {kind: client}\n", encoding="utf-8")
+    (tmp_path / "observability" / "dashboards").mkdir(parents=True)
+    (tmp_path / "observability" / "lint.yaml").write_text("span_metrics: {enabled: true, extra_labels: [http_status_code]}\n", encoding="utf-8")
+    (tmp_path / "observability" / "dashboards" / "d.json").write_text(
+        json.dumps(generate.web_dashboard(*WEB, client_spans=("eastbay.smtp.send",))), encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 0
+    assert "FAIL" not in capsys.readouterr().out
+
+
+def test_a_web_dashboard_uid_over_the_limit_is_refused():
+    with pytest.raises(ValueError, match="41 bytes"):
+        generate.web_dashboard("x" * 41, "T", "s", "")
+
+
+def test_generate_dashboard_kind_web_prints_the_json_and_takes_client_spans(capsys):
+    assert cli.main(["generate-dashboard", "--kind", "web", "--uid", "d", "--title", "T", "--service", "s",
+                     "--client-span", "s.smtp", "--client-span", "s.other"]) == 0
+    titles = [panel["title"] for panel in json.loads(capsys.readouterr().out)["panels"]]
+    assert "s.smtp: calls and errors" in titles and "s.other: calls and errors" in titles
+
+
+@pytest.mark.parametrize("flags,message", [
+    (["--kind", "web", "--run-span", "r"], "--run-span and --cadence are for --kind scheduled"),
+    (["--kind", "web", "--cadence", "daily"], "--run-span and --cadence are for --kind scheduled"),
+    (["--run-span", "r"], "--kind scheduled needs --run-span and --cadence"),
+    ([], "--kind scheduled needs --run-span and --cadence"),
+    (["--run-span", "r", "--cadence", "daily", "--client-span", "x"], "--client-span is for --kind web"),
+])
+def test_flags_for_the_other_kind_are_exit_2_with_the_reason(flags, message, capsys):
+    assert cli.main(["generate-dashboard", "--uid", "d", "--title", "T", "--service", "s", *flags]) == 2
+    assert message in capsys.readouterr().err
