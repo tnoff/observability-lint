@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.0] - 2026-12-22
+
+### Changed
+
+- Added `generate-rules`, which prints the span-success and spans-absent alert rules of a service, and `generate-dashboard`, which prints a dashboard for a service that runs on a schedule, so apps stop copying them by hand. The spans-absent rule uses `absent_over_time` over a window longer than the cadence, to catch an app whose spans stop arriving, which the span-success rule reads as healthy. What they print passes `check`.
+
 ## [0.6.0] - 2026-12-21
 
 ### Changed
