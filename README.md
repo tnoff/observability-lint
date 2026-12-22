@@ -39,6 +39,28 @@ error, because the Grafana Operator rejects the whole rule group. Panels are gro
 inside each collapsed row: panels that overlap or leave a gap are an error, and a row that does not add up to 24 columns
 is a warning (two panels are 12 wide each, three are 8, four are 6). A tall panel counts towards the rows it spans.
 
+## Generating rules and a dashboard
+
+Every app with spans wants the same two alert rules and, if it runs on a schedule, the same dashboard, so two commands
+print them instead of being copied between repos by hand. The output is meant to be committed and edited like any other
+file; nothing is regenerated over a hand edit.
+
+```bash
+# the span-success and spans-absent rules, as the YAML list that goes under spec.rules
+observability-lint generate-rules --prefix oke-utilities --name jwks --service jwks-publisher \
+    --title "JWKS Publisher" --cadence "every 10 minutes" --absent-window 1h
+
+# a dashboard for a service that runs on a schedule (no auto-refresh, every row 24 columns wide)
+observability-lint generate-dashboard --uid oke-jwks-publisher --title "JWKS Publisher" \
+    --service jwks-publisher --run-span jwks_publisher.run --cadence "every 10 minutes" > observability/dashboards/jwks-publisher.json
+```
+
+The span-success rule fires when under 99% of the service's spans ended without error over `--success-window` (30m).
+The spans-absent rule fires when `absent_over_time` finds no span for `--absent-window`, which must be longer than the
+service's cadence; the span-success rule cannot see that case, because span metrics expire 30 minutes after the last
+span and an empty result reads as healthy. Both use `noDataState: OK` (for spans-absent an empty result is the healthy
+one), `for: 0s`, notify Discord, and refuse a uid over 40 bytes. What `generate` prints passes `check`.
+
 ## Use
 
 It is not on PyPI; install it from its release tag:

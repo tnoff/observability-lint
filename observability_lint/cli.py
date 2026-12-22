@@ -1,23 +1,56 @@
 """Command line entry point: ``observability-lint check [PATH]``."""
 import argparse
+import json
 import sys
 from pathlib import Path
 
-from observability_lint import checks, config, layout, manifests, queries
+from observability_lint import checks, config, generate, layout, manifests, queries
 
 
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser."""
     parser = argparse.ArgumentParser(prog="observability-lint", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    check = commands.add_parser("check", help="check the manifests under PATH (checks of observability/ come next)")
+    check = commands.add_parser("check", help="check the manifests and the observability/ folder under PATH")
     check.add_argument("path", nargs="?", default=".", type=Path, help="the repo root (default: .)")
+    rules = commands.add_parser("generate-rules", help="print the span-success and spans-absent alert rules of a service as YAML")
+    rules.add_argument("--prefix", required=True, help="the repo's rule uid prefix, e.g. oke-utilities")
+    rules.add_argument("--name", required=True, help="the app's short name in the uids, e.g. jwks")
+    rules.add_argument("--service", required=True, help="the span metrics' service_name")
+    rules.add_argument("--title", required=True, help="the app's name in the rule titles, e.g. 'JWKS Publisher'")
+    rules.add_argument("--cadence", required=True, help="how often it runs, in words: 'every 10 minutes'")
+    rules.add_argument("--absent-window", required=True, help="no span for this long fires the absent rule; longer than the cadence, e.g. 1h")
+    rules.add_argument("--success-window", default="30m", help="the span-success rule's look-back (default: 30m)")
+    dashboard = commands.add_parser("generate-dashboard", help="print a dashboard for a scheduled service as JSON")
+    dashboard.add_argument("--uid", required=True, help="the dashboard uid, at most 40 bytes")
+    dashboard.add_argument("--title", required=True, help="the dashboard title and the app's name in descriptions")
+    dashboard.add_argument("--service", required=True, help="the span metrics' service_name")
+    dashboard.add_argument("--run-span", required=True, help="the span that covers one whole run")
+    dashboard.add_argument("--cadence", required=True, help="how often it runs, in words: 'every 10 minutes'")
+    dashboard.add_argument("--description", default="", help="the dashboard's description")
     return parser
+
+
+def _generate(args) -> int:
+    """Print what ``generate-rules`` or ``generate-dashboard`` builds; a bad value is exit status 2."""
+    try:
+        if args.command == "generate-rules":
+            built = generate.span_rules(args.prefix, args.name, args.service, args.title, args.cadence, args.absent_window, args.success_window)
+            print(generate.rules_yaml(built), end="")
+        else:
+            built = generate.scheduled_dashboard(args.uid, args.title, args.service, args.run_span, args.cadence, args.description)
+            print(json.dumps(built, indent=2))
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command; the exit status is 0 when nothing failed."""
     args = build_parser().parse_args(argv)
+    if args.command != "check":
+        return _generate(args)
     found = manifests.find(args.path)
     if not found:
         print(f"no {manifests.MANIFEST} under {args.path}", file=sys.stderr)
