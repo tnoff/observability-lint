@@ -29,3 +29,9 @@ collector's
 PromQL
 backend
 PyPI
+jwks
+json
+oke
+repos
+uid
+JWKS
