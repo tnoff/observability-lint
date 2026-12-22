@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.0] - 2026-12-22
+
+### Changed
+
+- feat: generate-dashboard --kind web prints a dashboard for a web service, with a row per outgoing-call span
+
 ## [0.7.0] - 2026-12-22
 
 ### Changed
