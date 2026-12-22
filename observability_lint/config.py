@@ -7,6 +7,8 @@ span_metrics:
   metrics: [calls, duration_bucket, duration_count, duration_sum]   # default; the suffixes after the prefix
   labels: [service_name, span_name, span_kind, status_code, job, collector_instance_id]   # default
   extra_labels: [http_status_code]   # added to labels: the collector's `dimensions:`
+external_spans:                 # spans another service emits that this repo's queries read: service -> span names
+  ingress-nginx: ["ingress eastbay"]
 datasources:                    # datasource uid -> promql | logql | traceql; added to the defaults
   mimir: promql
 ```
@@ -38,9 +40,11 @@ class SpanMetrics(NamedTuple):
 
 
 class Config(NamedTuple):
-    """The settings: the span-metrics declaration and which datasource uid speaks which query language."""
+    """The settings: the span-metrics declaration, which datasource uid speaks which query language, and the spans
+    of other services (``external_spans``: service name -> the span names this repo may read from it)."""
     span_metrics: SpanMetrics
     datasources: dict
+    external_spans: dict
 
 
 def _strings(section: dict, key: str, default: tuple) -> list:
@@ -67,10 +71,19 @@ def _datasources(section) -> dict:
     return {**_DATASOURCES, **section}
 
 
+def _external_spans(section) -> dict:
+    if not isinstance(section, dict) or not all(
+            isinstance(service, str) and isinstance(names, list) and names and all(isinstance(name, str) for name in names)
+            for service, names in section.items()):
+        raise ValueError(f"{CONFIG}: external_spans must map a service name to a non-empty list of span names")
+    return {service: frozenset(names) for service, names in section.items()}
+
+
 def load(root: Path) -> Config:
     """The settings of the repo at ``root``; the defaults when it has no ``observability/lint.yaml``."""
     path = root / CONFIG
     raw = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{CONFIG} must be a mapping")
-    return Config(_span_metrics(raw.get("span_metrics", {})), _datasources(raw.get("datasources", {})))
+    return Config(_span_metrics(raw.get("span_metrics", {})), _datasources(raw.get("datasources", {})),
+                  _external_spans(raw.get("external_spans", {})))
