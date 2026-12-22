@@ -107,3 +107,28 @@ def test_span_names_are_not_judged_when_no_manifest_declares_a_span_or_for_regex
     assert run(tmp_path, regex, span_names={"app.poll"}) == ([], [])
     variable = SPAN.replace('span_name="app.poll"', 'span_name="$span"')
     assert run(tmp_path, variable, span_names={"app.poll"}) == ([], [])
+
+
+EXTERNAL = "span_metrics:\n  enabled: true\nexternal_spans:\n  edge: [edge app]\n"
+EDGE = 'sum(rate(traces_span_metrics_calls{service_name="edge", span_name="edge app"}[5m]))'
+
+
+def test_a_declared_external_span_passes_without_a_service_warning(tmp_path):
+    assert run(tmp_path, EDGE, services={"svc"}, span_names={"app.poll"}, yaml_text=EXTERNAL) == ([], [])
+
+
+def test_an_external_service_reads_only_the_span_names_declared_for_it(tmp_path):
+    errors, _ = run(tmp_path, EDGE.replace("edge app", "edge nope"), services={"svc"}, span_names={"app.poll"}, yaml_text=EXTERNAL)
+    assert len(errors) == 1
+    assert "span_name 'edge nope' is not a span external_spans declares for that service" in errors[0]
+    # the repo's own span names do not leak into an external service, and the reverse
+    errors, _ = run(tmp_path, EDGE.replace("edge app", "app.poll"), services={"svc"}, span_names={"app.poll"}, yaml_text=EXTERNAL)
+    assert len(errors) == 1
+    errors, _ = run(tmp_path, SPAN.replace("app.poll", "edge app"), services={"svc"}, span_names={"app.poll"},
+                    yaml_text=EXTERNAL)
+    assert len(errors) == 1 and "any manifest in this repo declares" in errors[0]
+
+
+def test_a_service_that_is_not_external_still_warns(tmp_path):
+    _, warnings = run(tmp_path, EDGE.replace('"edge"', '"other"'), services={"svc"}, yaml_text=EXTERNAL)
+    assert len(warnings) == 1 and "service_name 'other' is not a service any manifest" in warnings[0]

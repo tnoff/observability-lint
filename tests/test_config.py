@@ -44,6 +44,10 @@ datasources:
     "span_metrics: {extra_labels: [1]}\n",
     "datasources: [mimir]\n",
     "datasources: {mimir: sql}\n",
+    "external_spans: [a]\n",
+    "external_spans: {ingress: a}\n",
+    "external_spans: {ingress: []}\n",
+    "external_spans: {ingress: [1]}\n",
 ])
 def test_a_malformed_file_is_a_value_error(tmp_path, text):
     write(tmp_path, text)
@@ -54,3 +58,9 @@ def test_a_malformed_file_is_a_value_error(tmp_path, text):
 def test_an_empty_file_is_the_defaults(tmp_path):
     write(tmp_path, "")
     assert not config.load(tmp_path).span_metrics.enabled
+
+
+def test_external_spans_default_to_none_and_are_read_as_sets_per_service(tmp_path):
+    assert config.load(tmp_path).external_spans == {}
+    write(tmp_path, "external_spans:\n  ingress-nginx: [ingress app, ingress other]\n")
+    assert config.load(tmp_path).external_spans == {"ingress-nginx": frozenset({"ingress app", "ingress other"})}

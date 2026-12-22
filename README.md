@@ -32,6 +32,16 @@ groups by a label span metrics lack. A `service_name` that no manifest declares 
 only source: nothing is read from the collector's own config, so the live reconcile against the metrics
 backend is what catches a repo that declares it wrongly.
 
+A repo's panels may read spans another service emits (an app's edge panels read the ingress's, which a platform
+config names after the app). Declare them in `lint.yaml`, so they are checked rather than skipped:
+
+```yaml
+external_spans:
+  ingress-nginx: ["ingress shop"]   # service name -> the span names this repo may read from it
+```
+
+A query on that `service_name` is not warned about, and its exact `span_name` must be one of the names listed.
+
 ## Uids and the dashboard grid
 
 `check` also reads the files themselves. A rule `uid` in `alerts/*.yaml` or a dashboard `uid` longer than 40 bytes is an

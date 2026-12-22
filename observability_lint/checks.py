@@ -27,20 +27,31 @@ def _value_problems(label: str, op: str, value: str) -> list:
     return [f"{label} {candidate!r} is not one of {', '.join(sorted(known))}" for candidate in candidates if candidate not in known]
 
 
+def _undeclared_service(value: str, services: set, config: Config) -> bool:
+    """A service no manifest declares and the repo does not say it reads (``external_spans``); not judged when
+    no manifest declares one."""
+    return bool(services) and promql.PLACEHOLDER not in value and value not in services and value not in config.external_spans
+
+
 def _span_problems(selectors: list, config: Config, services: set, span_names: set) -> tuple[list, list]:
     errors, warnings = [], []
     spans = config.span_metrics
     for selector in selectors:
         if selector.name not in spans.metrics:
             errors.append(f"'{selector.name}' is not a span metric; the collector's are {', '.join(sorted(spans.metrics))}")
+        # A service another repo owns, whose spans this one declares it reads (the ingress's, for an app's edge panels).
+        external = next((config.external_spans[value] for label, op, value in selector.matchers
+                         if label == "service_name" and op == "=" and value in config.external_spans), None)
         for label, op, value in selector.matchers:
             if label not in spans.labels | _ALWAYS:
                 errors.append(f"'{selector.name}' has no label '{label}' (labels: {', '.join(sorted(spans.labels))})")
             errors += [f"'{selector.name}': {problem}" for problem in _value_problems(label, op, value)]
-            if label == "service_name" and op == "=" and services and promql.PLACEHOLDER not in value and value not in services:
+            if label == "service_name" and op == "=" and _undeclared_service(value, services, config):
                 warnings.append(f"service_name '{value}' is not a service any manifest in this repo declares")
-            if label == "span_name" and op == "=" and span_names and promql.PLACEHOLDER not in value and value not in span_names:
-                errors.append(f"'{selector.name}': span_name '{value}' is not a span any manifest in this repo declares")
+            declared = span_names if external is None else external
+            if label == "span_name" and op == "=" and declared and promql.PLACEHOLDER not in value and value not in declared:
+                where = "any manifest in this repo declares" if external is None else "external_spans declares for that service"
+                errors.append(f"'{selector.name}': span_name '{value}' is not a span {where}")
     return errors, warnings
 
 
