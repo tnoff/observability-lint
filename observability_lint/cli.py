@@ -21,12 +21,14 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--cadence", required=True, help="how often it runs, in words: 'every 10 minutes'")
     rules.add_argument("--absent-window", required=True, help="no span for this long fires the absent rule; longer than the cadence, e.g. 1h")
     rules.add_argument("--success-window", default="30m", help="the span-success rule's look-back (default: 30m)")
-    dashboard = commands.add_parser("generate-dashboard", help="print a dashboard for a scheduled service as JSON")
+    dashboard = commands.add_parser("generate-dashboard", help="print a dashboard for a scheduled service or a web service as JSON")
+    dashboard.add_argument("--kind", choices=["scheduled", "web"], default="scheduled", help="scheduled (default) needs --run-span and --cadence; web takes --client-span")
     dashboard.add_argument("--uid", required=True, help="the dashboard uid, at most 40 bytes")
     dashboard.add_argument("--title", required=True, help="the dashboard title and the app's name in descriptions")
     dashboard.add_argument("--service", required=True, help="the span metrics' service_name")
-    dashboard.add_argument("--run-span", required=True, help="the span that covers one whole run")
-    dashboard.add_argument("--cadence", required=True, help="how often it runs, in words: 'every 10 minutes'")
+    dashboard.add_argument("--run-span", help="scheduled: the span that covers one whole run")
+    dashboard.add_argument("--cadence", help="scheduled: how often it runs, in words: 'every 10 minutes'")
+    dashboard.add_argument("--client-span", action="append", default=[], help="web: an outgoing-call span to give its own row; repeat for more")
     dashboard.add_argument("--description", default="", help="the dashboard's description")
     return parser
 
@@ -37,7 +39,16 @@ def _generate(args) -> int:
         if args.command == "generate-rules":
             built = generate.span_rules(args.prefix, args.name, args.service, args.title, args.cadence, args.absent_window, args.success_window)
             print(generate.rules_yaml(built), end="")
+        elif args.kind == "web":
+            if args.run_span or args.cadence:
+                raise ValueError("--run-span and --cadence are for --kind scheduled")
+            built = generate.web_dashboard(args.uid, args.title, args.service, args.description, tuple(args.client_span))
+            print(json.dumps(built, indent=2))
         else:
+            if not (args.run_span and args.cadence):
+                raise ValueError("--kind scheduled needs --run-span and --cadence")
+            if args.client_span:
+                raise ValueError("--client-span is for --kind web")
             built = generate.scheduled_dashboard(args.uid, args.title, args.service, args.run_span, args.cadence, args.description)
             print(json.dumps(built, indent=2))
     except ValueError as error:
