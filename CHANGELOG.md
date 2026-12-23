@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0] - 2026-12-23
+
+### Changed
+
+- feat: generate-dashboard --kind web takes --edge-span, an Edge row of what the ingress saw for the app
+
 ## [0.9.0] - 2026-12-22
 
 ### Changed
