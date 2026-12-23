@@ -277,3 +277,37 @@ def test_the_latency_rule_passes_check(tmp_path, capsys):
     assert cli.main(["check", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "FAIL" not in out and "warning" not in out
+
+
+def test_without_a_dashboard_the_rules_carry_no_link():
+    assert all("__dashboardUid__" not in rule["annotations"] for rule in generate.span_rules(*RULE_ARGS, latency_threshold="1s"))
+
+
+@pytest.mark.parametrize("kind, success, absent, latency", [("web", 1, 5, 7), ("scheduled", 1, 2, 2)])
+def test_a_dashboard_uid_links_each_rule_to_a_panel_of_it(kind, success, absent, latency):
+    rules = generate.span_rules(*RULE_ARGS, latency_threshold="1s", dashboard_uid="oke-jwks-publisher", dashboard_kind=kind)
+    links = [(rule["annotations"]["__dashboardUid__"], rule["annotations"]["__panelId__"]) for rule in rules]
+    assert links == [("oke-jwks-publisher", str(number)) for number in (success, absent, latency)]
+
+
+def test_the_linked_panels_are_the_ones_the_generated_dashboards_have_at_those_ids():
+    """The ids in LINK_PANELS are positions, so a reordered dashboard would silently point the rules at another panel."""
+    titles = {"web": {panel["id"]: panel["title"] for panel in generate.web_dashboard("shop", "Shop", "shop", "")["panels"]},
+              "scheduled": {panel["id"]: panel["title"] for panel in generate.scheduled_dashboard("job", "Job", "job", "job.run", "daily", "")["panels"]}}
+    assert {kind: {rule: titles[kind][number] for rule, number in ids.items()} for kind, ids in generate.LINK_PANELS.items()} == {
+        "web": {"success": "Request success rate", "absent": "Requests by route", "latency": "Request duration (p50 / p95)"},
+        "scheduled": {"success": "Span success rate", "absent": "Run duration (p50 / p95)", "latency": "Run duration (p50 / p95)"}}
+
+
+def test_a_bad_dashboard_kind_or_a_long_dashboard_uid_is_refused():
+    with pytest.raises(ValueError, match="not one of web, scheduled"):
+        generate.span_rules(*RULE_ARGS, dashboard_uid="d", dashboard_kind="mobile")
+    with pytest.raises(ValueError, match="dashboard uid .* is 41 bytes"):
+        generate.span_rules(*RULE_ARGS, dashboard_uid="x" * 41)
+
+
+def test_generate_rules_takes_the_dashboard_on_the_command_line(capsys):
+    assert cli.main(["generate-rules", "--prefix", "p", "--name", "n", "--service", "s", "--title", "T", "--cadence", "daily",
+                     "--absent-window", "2d", "--dashboard-uid", "dash", "--dashboard-kind", "web"]) == 0
+    rules = yaml.safe_load(capsys.readouterr().out)
+    assert [rule["annotations"]["__panelId__"] for rule in rules] == ["1", "5"]

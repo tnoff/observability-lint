@@ -19,17 +19,28 @@ PROMETHEUS = {"type": "prometheus", "uid": "mimir"}
 LOKI = {"type": "loki", "uid": "P8E80F9AEF21F6940"}
 TEMPO = {"type": "tempo", "uid": "tempo"}
 SUCCESS_THRESHOLD = 0.99
+# The panel a rule links to (``__dashboardUid__`` / ``__panelId__``, which Grafana needs together), by the kind of dashboard
+# ``web_dashboard`` or ``scheduled_dashboard`` builds. ``_dashboard`` numbers panels in order from 1, and the first panels of
+# both are fixed, so the ids are too (a test checks each against the panel's title): the success rule opens the success-rate
+# stat, the spans-absent rule the panel that shows the gap (requests by route, or the run duration), the latency rule the duration chart.
+LINK_PANELS = {"web": {"success": 1, "absent": 5, "latency": 7}, "scheduled": {"success": 1, "absent": 2, "latency": 2}}
 RATE_STEPS = [{"color": "red", "value": None}, {"color": "yellow", "value": 0.95}, {"color": "green", "value": SUCCESS_THRESHOLD}]
 
 
-def _rule(uid: str, title: str, summary: str, description: str, expr: str, window_seconds: int, evaluator: dict) -> dict:
-    """One alert rule: a Mimir instant query and a threshold on it, notifying Discord, silent on no data."""
+def _rule(uid: str, title: str, summary: str, description: str, expr: str, window_seconds: int, evaluator: dict,
+          link: tuple[str, int] | None = None) -> dict:
+    """One alert rule: a Mimir instant query and a threshold on it, notifying Discord, silent on no data.
+
+    ``link`` is a ``(dashboard uid, panel id)``: the rule then opens that panel from Grafana's alert pages and the panel
+    shows the rule's state changes.
+    """
     if len(uid.encode("utf-8")) > UID_LIMIT:
         raise ValueError(f"rule uid '{uid}' is {len(uid.encode('utf-8'))} bytes; the limit is {UID_LIMIT}")
     return {
         "uid": uid, "title": title, "condition": "C", "for": "0s", "noDataState": "OK", "execErrState": "KeepLast",
         "notificationSettings": {"receiver": "Discord"},
-        "annotations": {"summary": summary, "description": description},
+        "annotations": {"summary": summary, "description": description,
+                        **({"__dashboardUid__": link[0], "__panelId__": str(link[1])} if link else {})},
         "data": [
             {"refId": "A", "datasourceUid": PROMETHEUS["uid"], "relativeTimeRange": {"from": window_seconds, "to": 0},
              "model": {"refId": "A", "datasource": PROMETHEUS, "editorMode": "code", "instant": True, "range": False, "expr": expr}},
@@ -45,7 +56,8 @@ LATENCY_QUANTILE = 0.95
 LATENCY_MIN_CALLS = 10
 
 
-def _latency_rule(prefix: str, name: str, service: str, title: str, window: str, threshold: str, span: str) -> dict:
+def _latency_rule(prefix: str, name: str, service: str, title: str, window: str, threshold: str, span: str,
+                  link: tuple[str, int] | None = None) -> dict:
     """The latency rule: the p95 duration over ``window`` is above ``threshold``, once the window holds enough calls.
 
     It measures ``span`` when one is named (a run, a poll cycle), else the service's SERVER spans, which are its
@@ -65,11 +77,11 @@ def _latency_rule(prefix: str, name: str, service: str, title: str, window: str,
                  f"buckets stop at 15s, so this is the slowest it can read). Check the duration panels on its dashboard, then "
                  f"slow spans in Tempo: {{resource.service.name=\"{service}\" && duration > {seconds}s}}. It stays quiet under "
                  f"{LATENCY_MIN_CALLS} calls in the window.",
-                 expr, _seconds(window), {"type": "gt", "params": [seconds * 1000]})
+                 expr, _seconds(window), {"type": "gt", "params": [seconds * 1000]}, link)
 
 
 def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, absent_window: str, success_window: str = "30m",
-               latency_threshold: str = "", latency_span: str = "") -> list[dict]:
+               latency_threshold: str = "", latency_span: str = "", dashboard_uid: str = "", dashboard_kind: str = "scheduled") -> list[dict]:
     """The span-success and spans-absent rules of ``service``, uids ``<prefix>-<name>-span-success`` and ``-spans-absent``.
 
     ``absent_window`` must be longer than the service's cadence (a Prometheus duration such as ``1h``); the rule fires
@@ -78,9 +90,20 @@ def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, a
 
     A ``latency_threshold`` (``1s``, ``10s``) adds a third rule, ``-span-latency``: the p95 duration over ``success_window``
     above it, of ``latency_span`` if given, else of the service's SERVER spans. See ``_latency_rule``.
+
+    A ``dashboard_uid`` links each rule to a panel of that dashboard, which is of ``dashboard_kind`` (``web`` or
+    ``scheduled``, as ``generate-dashboard --kind`` builds): see ``LINK_PANELS``.
     """
     if latency_span and not latency_threshold:
         raise ValueError("--latency-span needs --latency-threshold")
+    if dashboard_kind not in LINK_PANELS:
+        raise ValueError(f"--dashboard-kind '{dashboard_kind}' is not one of {', '.join(LINK_PANELS)}")
+    if len(dashboard_uid.encode("utf-8")) > UID_LIMIT:
+        raise ValueError(f"dashboard uid '{dashboard_uid}' is {len(dashboard_uid.encode('utf-8'))} bytes; the limit is {UID_LIMIT}")
+
+    def link(rule: str):
+        return (dashboard_uid, LINK_PANELS[dashboard_kind][rule]) if dashboard_uid else None
+
     selector = f'service_name="{service}"'
     seconds = _seconds(success_window)
     _seconds(absent_window)  # only to refuse one that is not a duration
@@ -91,14 +114,14 @@ def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, a
               f"Fewer than {SUCCESS_THRESHOLD:.0%} of {title}'s spans ended without error over the last {success_window}. Check the Error Spans "
               f"and Warnings and errors panels on its dashboard, or in Tempo: {{resource.service.name=\"{service}\" && status=error}}. "
               f"A service that stopped running is its stale or spans-absent alert's job.",
-              success, seconds, {"type": "lt", "params": [SUCCESS_THRESHOLD]}),
+              success, seconds, {"type": "lt", "params": [SUCCESS_THRESHOLD]}, link("success")),
         _rule(f"{prefix}-{name}-spans-absent", f"{title} Spans Missing", f"{title} has emitted no spans",
               f"No span from {service} reached the span metrics in the last {absent_window}; it runs {cadence}. Either it is not "
               f"running, or it runs and its telemetry is not arriving: check the pod's logs, the collector and its dashboard. The "
               f"span-success rule cannot see this, because span metrics expire 30 minutes after the last span and an empty result "
               f"reads as healthy there.",
-              f"absent_over_time(traces_span_metrics_calls{{{selector}}}[{absent_window}])", 600, {"type": "gt", "params": [0]}),
-    ] + ([_latency_rule(prefix, name, service, title, success_window, latency_threshold, latency_span)] if latency_threshold else [])
+              f"absent_over_time(traces_span_metrics_calls{{{selector}}}[{absent_window}])", 600, {"type": "gt", "params": [0]}, link("absent")),
+    ] + ([_latency_rule(prefix, name, service, title, success_window, latency_threshold, latency_span, link("latency"))] if latency_threshold else [])
 
 
 def _seconds(duration: str) -> int:
