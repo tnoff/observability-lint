@@ -70,6 +70,11 @@ observability-lint generate-dashboard --kind web --uid shop --title "Shop" --ser
     --client-span shop.mail.send --edge-span "ingress shop" > observability/dashboards/shop.json
 ```
 
+`--latency-threshold 1s` (with `--latency-span NAME` to measure one span, else the service's SERVER spans) adds a third
+rule, `<prefix>-<name>-span-latency`: it fires when the p95 duration over `--success-window` is above the threshold. It
+stays quiet under 10 calls in the window, where one slow call would be the whole p95, and a threshold over 15s is
+refused, because the collector's duration buckets stop there and could never reach it.
+
 The span-success rule fires when under 99% of the service's spans ended without error over `--success-window` (30m).
 The spans-absent rule fires when `absent_over_time` finds no span for `--absent-window`, which must be longer than the
 service's cadence; the span-success rule cannot see that case, because span metrics expire 30 minutes after the last

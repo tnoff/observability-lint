@@ -5,7 +5,7 @@ Two things every app with spans needs, and that were copied between repos before
 * two alert rules, written for ``alerts/<repo>.yaml``: **span success** (under 99% of the service's spans ended
   without error over a window) and **spans absent** (no span at all for longer than the service's cadence, which
   the span-success rule cannot see because span metrics expire 30 minutes after the last span and an empty result
-  reads as healthy there);
+  reads as healthy there), and on request a third, **latency** (the p95 duration over the window above a threshold);
 * a dashboard for a service that runs on a schedule, with the same top row, an error-spans table and a logs panel.
 
 Both are plain data builders. The output is meant to be committed and then edited like any other file; nothing is
@@ -41,13 +41,46 @@ def _rule(uid: str, title: str, summary: str, description: str, expr: str, windo
     }
 
 
-def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, absent_window: str, success_window: str = "30m") -> list[dict]:
+LATENCY_QUANTILE = 0.95
+LATENCY_MIN_CALLS = 10
+
+
+def _latency_rule(prefix: str, name: str, service: str, title: str, window: str, threshold: str, span: str) -> dict:
+    """The latency rule: the p95 duration over ``window`` is above ``threshold``, once the window holds enough calls.
+
+    It measures ``span`` when one is named (a run, a poll cycle), else the service's SERVER spans, which are its
+    requests. The collector's duration buckets are milliseconds and stop at 15 s, so a threshold over 15 s can never
+    fire (the quantile saturates at the last bucket). Under ``LATENCY_MIN_CALLS`` calls in the window a single slow call
+    would be the whole p95, so the rule stays quiet; a service that stopped is the spans-absent rule's job.
+    """
+    seconds = _seconds(threshold)
+    if seconds > 15:
+        raise ValueError(f"--latency-threshold {threshold} is over 15s, where the collector's duration buckets stop")
+    selector = f'service_name="{service}", span_name="{span}"' if span else f'service_name="{service}", span_kind="SPAN_KIND_SERVER"'
+    what = f"{span} spans" if span else "requests (SERVER spans)"
+    expr = (f"histogram_quantile({LATENCY_QUANTILE}, sum by (le) (increase(traces_span_metrics_duration_bucket{{{selector}}}[{window}]))) "
+            f"and (sum(increase(traces_span_metrics_duration_count{{{selector}}}[{window}])) >= {LATENCY_MIN_CALLS})")
+    return _rule(f"{prefix}-{name}-span-latency", f"{title} Latency High", f"{title} is slow",
+                 f"The p95 duration of {title}'s {what} was over {threshold} for the last {window} (the collector's duration "
+                 f"buckets stop at 15s, so this is the slowest it can read). Check the duration panels on its dashboard, then "
+                 f"slow spans in Tempo: {{resource.service.name=\"{service}\" && duration > {seconds}s}}. It stays quiet under "
+                 f"{LATENCY_MIN_CALLS} calls in the window.",
+                 expr, _seconds(window), {"type": "gt", "params": [seconds * 1000]})
+
+
+def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, absent_window: str, success_window: str = "30m",
+               latency_threshold: str = "", latency_span: str = "") -> list[dict]:
     """The span-success and spans-absent rules of ``service``, uids ``<prefix>-<name>-span-success`` and ``-spans-absent``.
 
     ``absent_window`` must be longer than the service's cadence (a Prometheus duration such as ``1h``); the rule fires
     when no span was seen in it. It works because Mimir keeps the history after a series expires, and an empty result
     is the healthy case, so the rule's ``noDataState`` is ``OK`` and its threshold ``> 0``.
+
+    A ``latency_threshold`` (``1s``, ``10s``) adds a third rule, ``-span-latency``: the p95 duration over ``success_window``
+    above it, of ``latency_span`` if given, else of the service's SERVER spans. See ``_latency_rule``.
     """
+    if latency_span and not latency_threshold:
+        raise ValueError("--latency-span needs --latency-threshold")
     selector = f'service_name="{service}"'
     seconds = _seconds(success_window)
     _seconds(absent_window)  # only to refuse one that is not a duration
@@ -65,7 +98,7 @@ def span_rules(prefix: str, name: str, service: str, title: str, cadence: str, a
               f"span-success rule cannot see this, because span metrics expire 30 minutes after the last span and an empty result "
               f"reads as healthy there.",
               f"absent_over_time(traces_span_metrics_calls{{{selector}}}[{absent_window}])", 600, {"type": "gt", "params": [0]}),
-    ]
+    ] + ([_latency_rule(prefix, name, service, title, success_window, latency_threshold, latency_span)] if latency_threshold else [])
 
 
 def _seconds(duration: str) -> int:
