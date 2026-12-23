@@ -13,7 +13,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="check the manifests and the observability/ folder under PATH")
     check.add_argument("path", nargs="?", default=".", type=Path, help="the repo root (default: .)")
-    rules = commands.add_parser("generate-rules", help="print the span-success and spans-absent alert rules of a service as YAML")
+    rules = commands.add_parser("generate-rules", help="print the span-success and spans-absent alert rules of a service as YAML, and a latency rule with --latency-threshold")
     rules.add_argument("--prefix", required=True, help="the repo's rule uid prefix, e.g. oke-utilities")
     rules.add_argument("--name", required=True, help="the app's short name in the uids, e.g. jwks")
     rules.add_argument("--service", required=True, help="the span metrics' service_name")
@@ -21,6 +21,8 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--cadence", required=True, help="how often it runs, in words: 'every 10 minutes'")
     rules.add_argument("--absent-window", required=True, help="no span for this long fires the absent rule; longer than the cadence, e.g. 1h")
     rules.add_argument("--success-window", default="30m", help="the span-success rule's look-back (default: 30m)")
+    rules.add_argument("--latency-threshold", default="", help="also print a latency rule: p95 duration over the success window above this, e.g. 1s (at most 15s)")
+    rules.add_argument("--latency-span", default="", help="the span the latency rule measures (default: the service's SERVER spans)")
     dashboard = commands.add_parser("generate-dashboard", help="print a dashboard for a scheduled service or a web service as JSON")
     dashboard.add_argument("--kind", choices=["scheduled", "web"], default="scheduled", help="scheduled (default) needs --run-span and --cadence; web takes --client-span")
     dashboard.add_argument("--uid", required=True, help="the dashboard uid, at most 40 bytes")
@@ -39,7 +41,8 @@ def _generate(args) -> int:
     """Print what ``generate-rules`` or ``generate-dashboard`` builds; a bad value is exit status 2."""
     try:
         if args.command == "generate-rules":
-            built = generate.span_rules(args.prefix, args.name, args.service, args.title, args.cadence, args.absent_window, args.success_window)
+            built = generate.span_rules(args.prefix, args.name, args.service, args.title, args.cadence, args.absent_window, args.success_window,
+                                       args.latency_threshold, args.latency_span)
             print(generate.rules_yaml(built), end="")
         elif args.kind == "web":
             if args.run_span or args.cadence:

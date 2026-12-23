@@ -224,3 +224,56 @@ def test_generate_dashboard_takes_an_edge_span_and_an_edge_service(capsys):
     assert cli.main(["generate-dashboard", "--kind", "web", "--uid", "d", "--title", "T", "--service", "s",
                      "--edge-span", "ingress s", "--edge-service", "gateway"]) == 0
     assert "Edge (gateway)" in [panel["title"] for panel in json.loads(capsys.readouterr().out)["panels"]]
+
+
+def test_without_a_latency_threshold_there_are_two_rules_and_with_one_there_are_three():
+    assert len(generate.span_rules(*RULE_ARGS)) == 2
+    assert [rule["uid"] for rule in generate.span_rules(*RULE_ARGS, latency_threshold="1s")][2] == "oke-utilities-jwks-span-latency"
+
+
+def test_the_latency_rule_reads_the_p95_of_server_spans_over_the_window_and_fires_above_the_threshold_in_milliseconds():
+    latency = generate.span_rules(*RULE_ARGS, success_window="1h", latency_threshold="10s")[2]
+    selector = 'service_name="jwks-publisher", span_kind="SPAN_KIND_SERVER"'
+    assert latency["title"] == "JWKS Publisher Latency High"
+    assert latency["data"][0]["model"]["expr"] == (
+        f"histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{{{selector}}}[1h]))) "
+        f"and (sum(increase(traces_span_metrics_duration_count{{{selector}}}[1h])) >= 10)")
+    assert latency["data"][0]["relativeTimeRange"]["from"] == 3600
+    assert latency["data"][1]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [10000]}
+    assert latency["noDataState"] == "OK" and "over 10s for the last 1h" in latency["annotations"]["description"]
+
+
+def test_a_latency_span_measures_that_span_and_not_the_server_spans():
+    latency = generate.span_rules(*RULE_ARGS, latency_threshold="2s", latency_span="jwks_publisher.run")[2]
+    expr = latency["data"][0]["model"]["expr"]
+    assert 'span_name="jwks_publisher.run"' in expr and "SPAN_KIND_SERVER" not in expr
+    assert "jwks_publisher.run spans" in latency["annotations"]["description"]
+
+
+@pytest.mark.parametrize("kwargs,message", [
+    ({"latency_threshold": "20s"}, "over 15s"),
+    ({"latency_threshold": "soon"}, "is not a duration"),
+    ({"latency_span": "x"}, "--latency-span needs --latency-threshold"),
+])
+def test_a_latency_threshold_that_cannot_fire_or_a_span_without_one_is_refused(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        generate.span_rules(*RULE_ARGS, **kwargs)
+
+
+def test_generate_rules_takes_a_latency_threshold_and_span(capsys):
+    base = ["generate-rules", "--prefix", "p", "--name", "n", "--service", "s", "--title", "T", "--cadence", "daily", "--absent-window", "36h"]
+    assert cli.main([*base, "--latency-threshold", "5s", "--latency-span", "s.run"]) == 0
+    rules = yaml.safe_load(capsys.readouterr().out)
+    assert [rule["uid"] for rule in rules][2] == "p-n-span-latency"
+    assert cli.main([*base, "--latency-span", "s.run"]) == 2
+    assert "--latency-span needs --latency-threshold" in capsys.readouterr().err
+
+
+def test_the_latency_rule_passes_check(tmp_path, capsys):
+    write_repo(tmp_path)
+    group = {"apiVersion": "grafana.integreatly.org/v1beta1", "kind": "GrafanaAlertRuleGroup", "metadata": {"name": "g"},
+             "spec": {"rules": generate.span_rules(*RULE_ARGS, latency_threshold="5s", latency_span="jwks_publisher.run")}}
+    (tmp_path / "observability" / "alerts" / "g.yaml").write_text(yaml.safe_dump(group), encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "FAIL" not in out and "warning" not in out
