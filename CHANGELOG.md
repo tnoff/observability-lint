@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.0] - 2026-12-23
+
+### Changed
+
+- `generate-rules` takes `--dashboard-uid` (and `--dashboard-kind web|scheduled`) and then links each rule to a panel of that dashboard with Grafana's `__dashboardUid__` and `__panelId__` annotations, so the alert pages open the panel and the panel shows the rule's state changes. `check` now fails a rule that sets only one of the two annotations, or links to a panel id its dashboard in `observability/dashboards` does not have, and warns on a link to a dashboard that is not in the folder.
+
 ## [0.11.0] - 2026-12-23
 
 ### Changed
