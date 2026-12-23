@@ -82,7 +82,7 @@ span and an empty result reads as healthy. Both use `noDataState: OK` (for spans
 one), `for: 0s`, notify Discord, and refuse a uid over 40 bytes. What `generate` prints passes `check`.
 
 `--dashboard-uid UID` links each rule to a panel of that dashboard (`--dashboard-kind web|scheduled`, whichever
-`generate-dashboard --kind` built it, default scheduled): the rule gets Grafana's `__dashboardUid__` and `__panelId__`
+`generate-dashboard --kind` built it, default scheduled): the rule gets the Grafana `__dashboardUid__` and `__panelId__`
 annotations, so the alert pages open the panel and the panel marks the rule's state changes. Success opens the success-rate
 stat, spans-absent the panel that shows the gap (requests by route, or the run duration) and latency the duration chart. The
 ids are positions in what `generate-dashboard` builds, so a dashboard edited since needs the ids checked, which `check` does
