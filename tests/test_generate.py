@@ -168,8 +168,59 @@ def test_generate_dashboard_kind_web_prints_the_json_and_takes_client_spans(caps
     (["--kind", "web", "--cadence", "daily"], "--run-span and --cadence are for --kind scheduled"),
     (["--run-span", "r"], "--kind scheduled needs --run-span and --cadence"),
     ([], "--kind scheduled needs --run-span and --cadence"),
-    (["--run-span", "r", "--cadence", "daily", "--client-span", "x"], "--client-span is for --kind web"),
+    (["--run-span", "r", "--cadence", "daily", "--client-span", "x"], "--client-span and --edge-span are for --kind web"),
+    (["--run-span", "r", "--cadence", "daily", "--edge-span", "ingress x"], "--client-span and --edge-span are for --kind web"),
 ])
 def test_flags_for_the_other_kind_are_exit_2_with_the_reason(flags, message, capsys):
     assert cli.main(["generate-dashboard", "--uid", "d", "--title", "T", "--service", "s", *flags]) == 2
     assert message in capsys.readouterr().err
+
+
+EDGE = 'service_name="ingress-nginx", span_name="ingress eastbay"'
+
+
+def test_an_edge_span_adds_a_row_after_the_client_spans_and_before_the_error_table():
+    plain = generate.web_dashboard(*WEB, client_spans=("eastbay.smtp.send",))
+    dashboard = generate.web_dashboard(*WEB, client_spans=("eastbay.smtp.send",), edge_span="ingress eastbay")
+    panels = {panel["title"]: panel for panel in dashboard["panels"]}
+    assert len(dashboard["panels"]) == len(plain["panels"]) + 7
+    assert panels["Edge (ingress-nginx)"]["type"] == "row" and panels["Edge (ingress-nginx)"]["gridPos"] == {"x": 0, "y": 30, "w": 24, "h": 1}
+    assert [panels[title]["gridPos"]["y"] for title in ("Edge success rate", "Edge requests by status", "Error Spans")] == [31, 37, 45]
+    assert [panel["id"] for panel in dashboard["panels"]] == list(range(1, 20))
+    assert layout.check_grid("d.json", dashboard) == ([], [])
+    assert panels["Edge success rate"]["targets"][0]["expr"] == (
+        f'sum(increase(traces_span_metrics_calls{{{EDGE}, http_status_code!~"5.."}}[$__range])) / '
+        f'sum(increase(traces_span_metrics_calls{{{EDGE}}}[$__range]))')
+    assert panels["Edge 5xx"]["targets"][0]["expr"] == f'sum(increase(traces_span_metrics_calls{{{EDGE}, http_status_code=~"5.."}}[$__range])) or vector(0)'
+    assert "traces_span_metrics_duration_bucket{" + EDGE + "}" in panels["Edge duration (p50 / p95)"]["targets"][1]["expr"]
+
+
+def test_the_edge_row_is_off_by_default_and_the_edge_service_can_be_named():
+    assert not any("Edge" in panel["title"] for panel in generate.web_dashboard(*WEB)["panels"])
+    dashboard = generate.web_dashboard(*WEB, edge_span="gw app", edge_service="gateway")
+    assert dashboard["panels"][8]["title"] == "Edge (gateway)"
+    assert 'service_name="gateway", span_name="gw app"' in dashboard["panels"][9]["targets"][0]["expr"]
+
+
+def test_the_edge_row_passes_check_only_when_lint_yaml_declares_the_external_span(tmp_path, capsys):
+    (tmp_path / "telemetry.yaml").write_text("service: eastbay\nspans:\n  GET /: {kind: server}\n", encoding="utf-8")
+    (tmp_path / "observability" / "dashboards").mkdir(parents=True)
+    (tmp_path / "observability" / "dashboards" / "d.json").write_text(
+        json.dumps(generate.web_dashboard(*WEB, edge_span="ingress eastbay")), encoding="utf-8")
+    lint_yaml = tmp_path / "observability" / "lint.yaml"
+    lint_yaml.write_text("span_metrics: {enabled: true, extra_labels: [http_status_code]}\n", encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 1
+    capsys.readouterr()
+    lint_yaml.write_text("span_metrics: {enabled: true, extra_labels: [http_status_code]}\nexternal_spans:\n  ingress-nginx: [ingress eastbay]\n",
+                         encoding="utf-8")
+    assert cli.main(["check", str(tmp_path)]) == 0
+    assert "FAIL" not in capsys.readouterr().out
+
+
+def test_generate_dashboard_takes_an_edge_span_and_an_edge_service(capsys):
+    assert cli.main(["generate-dashboard", "--kind", "web", "--uid", "d", "--title", "T", "--service", "s",
+                     "--edge-span", "ingress s"]) == 0
+    assert "Edge (ingress-nginx)" in [panel["title"] for panel in json.loads(capsys.readouterr().out)["panels"]]
+    assert cli.main(["generate-dashboard", "--kind", "web", "--uid", "d", "--title", "T", "--service", "s",
+                     "--edge-span", "ingress s", "--edge-service", "gateway"]) == 0
+    assert "Edge (gateway)" in [panel["title"] for panel in json.loads(capsys.readouterr().out)["panels"]]

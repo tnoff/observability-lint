@@ -158,13 +158,48 @@ def _error_spans_and_logs(title: str, service: str, y: int) -> list[dict]:
     ]
 
 
-def web_dashboard(uid: str, title: str, service: str, description: str, client_spans: tuple[str, ...] = ()) -> dict:
+def _edge_panels(title: str, edge_service: str, edge_span: str, y: int) -> list[dict]:
+    """A row of what the ingress saw for the app: four stats at ``y + 1`` (6 tall) and two charts below them (8 tall).
+
+    Reads the ingress's span metrics under ``edge_span`` (the collector names each ingress server span after the app it
+    routes to). They count what never reaches a pod as well, a 502 or 503 while a deployment rolls.
+    """
+    selector = f'service_name="{edge_service}", span_name="{edge_span}"'
+    calls = f"traces_span_metrics_calls{{{selector}}}"
+    buckets = f"traces_span_metrics_duration_bucket{{{selector}}}"
+    return [
+        {"type": "row", "title": f"Edge ({edge_service})", "collapsed": False, "gridPos": _position(0, y, 24, 1), "panels": []},
+        _stat("Edge success rate", f"Share of requests {edge_service} served for {title} that did not end in a 5xx over the selected range. "
+              "Unlike the request panels above, this includes requests that failed before reaching a pod (a 502 or 503 while the "
+              "deployment rolls), which the app never sees. Public traffic only: in-cluster probes bypass the ingress.",
+              f'sum(increase(traces_span_metrics_calls{{{selector}, http_status_code!~"5.."}}[$__range])) / sum(increase({calls}[$__range]))',
+              _position(0, y + 1, 6, 6), legend="success rate"),
+        _stat("Edge requests", f"Requests {edge_service} routed to {title} over the selected range (span name `{edge_span}`, set by the "
+              "collector from the request's host).", f"sum(increase({calls}[$__range]))", _position(6, y + 1, 6, 6), unit="short", legend="requests"),
+        _stat("Edge 5xx", f"Requests {edge_service} answered with a 5xx for {title} over the selected range: the app failing, or no "
+              "healthy pod behind the Service.",
+              f'sum(increase(traces_span_metrics_calls{{{selector}, http_status_code=~"5.."}}[$__range])) or vector(0)',
+              _position(12, y + 1, 6, 6), unit="short", legend="5xx"),
+        _stat("Edge duration p95", f"p95 of the request duration as {edge_service} saw it, in milliseconds: the app's time plus the proxy "
+              "hop. The duration buckets stop at 15 s.", f"histogram_quantile(0.95, sum by (le) (increase({buckets}[$__range])))",
+              _position(18, y + 1, 6, 6), unit="ms", legend="p95"),
+        _timeseries("Edge requests by status", f"Requests per hour by HTTP status code at {edge_service}, for {title}.",
+                    [("{{http_status_code}}", f"sum by (http_status_code) (increase({calls}[1h]))")], _position(0, y + 7, 12, 8), unit="short"),
+        _timeseries("Edge duration (p50 / p95)", f"From span metrics, in milliseconds, over 1 hour windows, as {edge_service} saw it.",
+                    [("p50", f"histogram_quantile(0.5, sum by (le) (increase({buckets}[1h])))"),
+                     ("p95", f"histogram_quantile(0.95, sum by (le) (increase({buckets}[1h])))")], _position(12, y + 7, 12, 8)),
+    ]
+
+
+def web_dashboard(uid: str, title: str, service: str, description: str, client_spans: tuple[str, ...] = (),
+                  edge_span: str = "", edge_service: str = "ingress-nginx") -> dict:
     """A dashboard for a web service, with no auto-refresh and a week of history.
 
     Top row, over the selected range: the share of requests that did not fail with a 5xx, the request count, the spans
     that ended in error and the p95 request duration. Then requests by route beside the status-code mix, request
     duration by route, one row per ``client_spans`` name (calls, errors and duration of an outgoing call such as an SMTP
-    send), and the Error Spans table beside the logs.
+    send), an Edge row when ``edge_span`` is given (what ``edge_service`` saw for the app: see ``_edge_panels``), and the
+    Error Spans table beside the logs.
 
     A request is a SERVER span and a success is a status code under 500 (a 404 is the visitor's, not the site's).
     The collector sets that status code on the span, so a service on either HTTP semantic convention reports it. Smoke
@@ -209,6 +244,9 @@ def web_dashboard(uid: str, title: str, service: str, description: str, client_s
                                    ("p95", f"histogram_quantile(0.95, sum by (le) (increase(traces_span_metrics_duration_bucket{{{selector}}}[1h])))")],
                                   _position(12, y, 12, 8)))
         y += 8
+    if edge_span:
+        panels += _edge_panels(title, edge_service, edge_span, y)
+        y += 15
     panels += _error_spans_and_logs(title, service, y)
     return _dashboard(uid, title, service, description, panels, "now-7d")
 

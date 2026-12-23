@@ -64,9 +64,10 @@ observability-lint generate-rules --prefix oke-utilities --name jwks --service j
 observability-lint generate-dashboard --uid oke-jwks-publisher --title "JWKS Publisher" \
     --service jwks-publisher --run-span jwks_publisher.run --cadence "every 10 minutes" > observability/dashboards/jwks-publisher.json
 
-# a dashboard for a web service; --client-span gives an outgoing call (a mail send, a weather API) its own row
+# a dashboard for a web service; --client-span gives an outgoing call (a mail send, a weather API) its own row, and
+# --edge-span adds an Edge row of what the ingress saw for the app (see below)
 observability-lint generate-dashboard --kind web --uid shop --title "Shop" --service shop \
-    --client-span shop.mail.send > observability/dashboards/shop.json
+    --client-span shop.mail.send --edge-span "ingress shop" > observability/dashboards/shop.json
 ```
 
 The span-success rule fires when under 99% of the service's spans ended without error over `--success-window` (30m).
@@ -79,6 +80,12 @@ The web dashboard counts a request as a SERVER span and a success as an HTTP sta
 the site failing (the collector sets that status code on the span, whichever HTTP semantic convention the service uses).
 Smoke probes are requests and are counted, because on a quiet site they are most of the traffic. It shows a week of
 history, because a small site has few requests an hour, and its rate panels use increases over an hour rather than a 5m rate.
+
+`--edge-span` adds an Edge row after the client-span rows: the share of requests that did not end in a 5xx, the request
+count, the 5xx count and the p95 duration, then requests by status and duration, all read from the span metrics of
+another service (`--edge-service`, default `ingress-nginx`) under that span name. It shows what never reached a pod, such
+as a 502 while a deployment rolls, which the app's own spans cannot. The span belongs to that service, not to the repo, so
+declare it under `external_spans` in `observability/lint.yaml` (see above) or `check` fails on the name.
 
 ## Use
 

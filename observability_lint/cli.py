@@ -29,6 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.add_argument("--run-span", help="scheduled: the span that covers one whole run")
     dashboard.add_argument("--cadence", help="scheduled: how often it runs, in words: 'every 10 minutes'")
     dashboard.add_argument("--client-span", action="append", default=[], help="web: an outgoing-call span to give its own row; repeat for more")
+    dashboard.add_argument("--edge-span", help="web: the span the ingress names after this app (e.g. 'ingress shop'); adds an Edge row")
+    dashboard.add_argument("--edge-service", default="ingress-nginx", help="web: the service that emits --edge-span (default: ingress-nginx)")
     dashboard.add_argument("--description", default="", help="the dashboard's description")
     return parser
 
@@ -42,13 +44,14 @@ def _generate(args) -> int:
         elif args.kind == "web":
             if args.run_span or args.cadence:
                 raise ValueError("--run-span and --cadence are for --kind scheduled")
-            built = generate.web_dashboard(args.uid, args.title, args.service, args.description, tuple(args.client_span))
+            built = generate.web_dashboard(args.uid, args.title, args.service, args.description, tuple(args.client_span),
+                                           args.edge_span or "", args.edge_service)
             print(json.dumps(built, indent=2))
         else:
             if not (args.run_span and args.cadence):
                 raise ValueError("--kind scheduled needs --run-span and --cadence")
-            if args.client_span:
-                raise ValueError("--client-span is for --kind web")
+            if args.client_span or args.edge_span:
+                raise ValueError("--client-span and --edge-span are for --kind web")
             built = generate.scheduled_dashboard(args.uid, args.title, args.service, args.run_span, args.cadence, args.description)
             print(json.dumps(built, indent=2))
     except ValueError as error:
