@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.0] - 2026-12-23
+
+### Changed
+
+- feat: generate-rules --latency-threshold adds a latency rule, the p95 duration of the server spans or of --latency-span
+
 ## [0.10.0] - 2026-12-23
 
 ### Changed
