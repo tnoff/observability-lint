@@ -88,3 +88,44 @@ def test_read_checks_every_file(tmp_path):
     assert len(errors) == 2
     assert warnings == ["d.json: row at y=0 fills 12 of 24 columns ('P')"]
     assert layout.read(tmp_path / "missing") == ([], [])
+
+
+DASHBOARDS = {"d": {"1", "4"}}
+
+
+def links(*annotations, kind="GrafanaAlertRuleGroup"):
+    rules = [{"title": f"R{number}", "annotations": note} for number, note in enumerate(annotations)]
+    return layout.check_rule_links("a.yaml", {"kind": kind, "spec": {"rules": rules}}, DASHBOARDS)
+
+
+def test_a_link_to_a_panel_that_exists_is_fine_and_so_is_no_link():
+    assert links({"__dashboardUid__": "d", "__panelId__": "4"}, {"summary": "no link"}, {}) == ([], [])
+    assert layout.check_rule_links("a.yaml", {"kind": "GrafanaAlertRuleGroup", "spec": {"rules": [{"title": "R"}]}}, DASHBOARDS) == ([], [])
+    assert links({"__dashboardUid__": "d", "__panelId__": "4"}, kind="ConfigMap") == ([], [])
+
+
+def test_one_half_of_a_link_is_an_error():
+    errors, _ = links({"__dashboardUid__": "d"}, {"__panelId__": "1"})
+    assert errors == ["a.yaml: rule 'R0': __dashboardUid__ and __panelId__ must be set together, Grafana refuses one without the other",
+                      "a.yaml: rule 'R1': __dashboardUid__ and __panelId__ must be set together, Grafana refuses one without the other"]
+
+
+def test_a_link_to_a_missing_panel_is_an_error_and_to_another_repos_dashboard_a_warning():
+    errors, warnings = links({"__dashboardUid__": "d", "__panelId__": "9"}, {"__dashboardUid__": "elsewhere", "__panelId__": "1"})
+    assert errors == ["a.yaml: rule 'R0': links to panel 9 of dashboard 'd', which has no such panel"]
+    assert warnings == ["a.yaml: rule 'R1': links to dashboard 'elsewhere', which is not in observability/dashboards"]
+
+
+def test_read_checks_the_links_against_the_dashboards_of_the_folder(tmp_path):
+    folder = tmp_path / "observability"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "alerts").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"uid": "d", "panels": [
+        {"id": 1, "title": "A", "gridPos": {"x": 0, "y": 0, "w": 24, "h": 4}},
+        {"id": 2, "type": "row", "title": "Row", "collapsed": True, "gridPos": {"x": 0, "y": 4, "w": 24, "h": 1}, "panels": [{"id": 7, "title": "Nested"}]}]}),
+        encoding="utf-8")
+    (folder / "alerts" / "a.yaml").write_text(yaml.safe_dump({"kind": "GrafanaAlertRuleGroup", "spec": {"rules": [
+        {"title": "Good", "uid": "g", "annotations": {"__dashboardUid__": "d", "__panelId__": "7"}},
+        {"title": "Bad", "uid": "b", "annotations": {"__dashboardUid__": "d", "__panelId__": "3"}}]}}), encoding="utf-8")
+    errors, _ = layout.read(tmp_path)
+    assert errors == ["a.yaml: rule 'Bad': links to panel 3 of dashboard 'd', which has no such panel"]

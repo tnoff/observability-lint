@@ -81,6 +81,17 @@ service's cadence; the span-success rule cannot see that case, because span metr
 span and an empty result reads as healthy. Both use `noDataState: OK` (for spans-absent an empty result is the healthy
 one), `for: 0s`, notify Discord, and refuse a uid over 40 bytes. What `generate` prints passes `check`.
 
+`--dashboard-uid UID` links each rule to a panel of that dashboard (`--dashboard-kind web|scheduled`, whichever
+`generate-dashboard --kind` built it, default scheduled): the rule gets the Grafana `__dashboardUid__` and `__panelId__`
+annotations, so the alert pages open the panel and the panel marks the rule's state changes. Success opens the success-rate
+stat, spans-absent the panel that shows the gap (requests by route, or the run duration) and latency the duration chart. The
+ids are positions in what `generate-dashboard` builds, so a dashboard edited since needs the ids checked, which `check` does
+(below).
+
+`check` also reads those two annotations on every rule: both must be set together (Grafana refuses a rule with one, and
+the whole group with it), and a link to a dashboard of this repo must name a panel id the dashboard has. A link to a
+dashboard that is not in `observability/dashboards` is a warning, since it may live elsewhere.
+
 The web dashboard counts a request as a SERVER span and a success as an HTTP status under 500, so a visitor's 404 is not
 the site failing (the collector sets that status code on the span, whichever HTTP semantic convention the service uses).
 Smoke probes are requests and are counted, because on a quiet site they are most of the traffic. It shows a week of

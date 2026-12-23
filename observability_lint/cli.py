@@ -23,6 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--success-window", default="30m", help="the span-success rule's look-back (default: 30m)")
     rules.add_argument("--latency-threshold", default="", help="also print a latency rule: p95 duration over the success window above this, e.g. 1s (at most 15s)")
     rules.add_argument("--latency-span", default="", help="the span the latency rule measures (default: the service's SERVER spans)")
+    rules.add_argument("--dashboard-uid", default="", help="link each rule to a panel of this dashboard (the alert pages open it, the panel shows the rule's state)")
+    rules.add_argument("--dashboard-kind", choices=["scheduled", "web"], default="scheduled", help="which generate-dashboard --kind built that dashboard (default: scheduled)")
     dashboard = commands.add_parser("generate-dashboard", help="print a dashboard for a scheduled service or a web service as JSON")
     dashboard.add_argument("--kind", choices=["scheduled", "web"], default="scheduled", help="scheduled (default) needs --run-span and --cadence; web takes --client-span")
     dashboard.add_argument("--uid", required=True, help="the dashboard uid, at most 40 bytes")
@@ -42,7 +44,7 @@ def _generate(args) -> int:
     try:
         if args.command == "generate-rules":
             built = generate.span_rules(args.prefix, args.name, args.service, args.title, args.cadence, args.absent_window, args.success_window,
-                                       args.latency_threshold, args.latency_span)
+                                       args.latency_threshold, args.latency_span, args.dashboard_uid, args.dashboard_kind)
             print(generate.rules_yaml(built), end="")
         elif args.kind == "web":
             if args.run_span or args.cadence:

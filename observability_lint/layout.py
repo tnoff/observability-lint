@@ -43,6 +43,33 @@ def check_rule_uids(source: str, document: dict) -> tuple[list, list]:
     return errors, []
 
 
+LINK_UID, LINK_PANEL = "__dashboardUid__", "__panelId__"
+
+
+def check_rule_links(source: str, document: dict, dashboards: dict) -> tuple[list, list]:
+    """A rule's link to a dashboard panel must name both halves, and the panel must exist.
+
+    Grafana refuses a rule with only one of ``__dashboardUid__`` and ``__panelId__``, which stops the whole group
+    (an error). A link to a dashboard of this repo whose panel id is not there is an error as well: the rule would open
+    a dashboard with nothing highlighted. A link to a dashboard that is not in this repo (an older dashboard elsewhere)
+    is only a warning, since it may be right. ``dashboards`` maps each dashboard uid of ``observability/dashboards`` to its panel ids.
+    """
+    if document.get("kind") != ALERT_GROUP_KIND:
+        return [], []
+    errors, warnings = [], []
+    for rule in document.get("spec", {}).get("rules", []):
+        notes = rule.get("annotations") or {}
+        uid, panel = notes.get(LINK_UID), notes.get(LINK_PANEL)
+        where = f"{source}: rule '{rule.get('title', '?')}'"
+        if bool(uid) != bool(panel):
+            errors.append(f"{where}: {LINK_UID} and {LINK_PANEL} must be set together, Grafana refuses one without the other")
+        elif uid and uid not in dashboards:
+            warnings.append(f"{where}: links to dashboard '{uid}', which is not in observability/dashboards")
+        elif uid and str(panel) not in dashboards[uid]:
+            errors.append(f"{where}: links to panel {panel} of dashboard '{uid}', which has no such panel")
+    return errors, warnings
+
+
 def _box(panel: dict):
     """``(x, y, w, h, title)`` of a panel with a usable ``gridPos``, else ``None``."""
     pos = panel.get("gridPos")
@@ -106,8 +133,10 @@ def read(root: Path) -> tuple[list, list]:
     """Run the file checks over every dashboard and alert file under ``root``/observability."""
     folder = root / "observability"
     errors, warnings = [], []
+    dashboards = {}
     for path in sorted((folder / "dashboards").glob("*.json")):
         dashboard = json.loads(path.read_text(encoding="utf-8"))
+        dashboards[dashboard.get("uid")] = {str(panel.get("id")) for panel in walk_panels(dashboard.get("panels", []))}
         for check in (check_dashboard_uid, check_grid):
             found = check(path.name, dashboard)
             errors += found[0]
@@ -115,7 +144,7 @@ def read(root: Path) -> tuple[list, list]:
     for path in sorted((folder / "alerts").glob("*.y*ml")):
         for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
             if isinstance(document, dict):
-                found = check_rule_uids(path.name, document)
-                errors += found[0]
-                warnings += found[1]
+                for found in (check_rule_uids(path.name, document), check_rule_links(path.name, document, dashboards)):
+                    errors += found[0]
+                    warnings += found[1]
     return errors, warnings
