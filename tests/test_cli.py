@@ -108,3 +108,44 @@ def test_check_fails_on_a_metric_no_manifest_declares(tmp_path, capsys):
 def test_check_fails_when_the_folder_has_no_manifest(tmp_path, capsys):
     assert cli.main(["check", str(tmp_path), "--folder", "observability/platform"]) == 1
     assert f"no telemetry.yaml under {tmp_path / 'observability' / 'platform'}" in capsys.readouterr().err
+
+
+def reconcile_args(tmp_path, *extra, manifest="service: svc\nmetrics:\n  m: {}\n"):
+    path = tmp_path / "telemetry.yaml"
+    path.write_text(manifest, encoding="utf-8")
+    return ["reconcile", "--manifest", str(path), *extra]
+
+
+def test_reconcile_needs_a_service_and_a_backend(tmp_path, capsys):
+    assert cli.main(reconcile_args(tmp_path, "--mimir", "http://m", manifest="metrics: {}\n")) == 2
+    assert cli.main(reconcile_args(tmp_path)) == 2
+    assert "reconcile needs --service" in capsys.readouterr().err
+
+
+def test_reconcile_prints_the_report_and_fails_on_an_error(tmp_path, capsys, monkeypatch):
+    def fake(url):
+        if url.endswith("__name__/values") or "/label/__name__/values" in url:
+            return {"data": ["extra"]}
+        return {"data": {"result": [{"metric": {"__name__": "extra"}}]}}
+    monkeypatch.setattr(cli.reconcile, "http_get", fake)
+    assert cli.main(reconcile_args(tmp_path, "--mimir", "http://m")) == 1
+    out = capsys.readouterr().out
+    assert "FAIL: metric 'extra' is emitted but no manifest declares it" in out
+    assert "warning: metric 'm' is declared but was not emitted in the window" in out
+    assert "svc: 1 error(s), 1 warning(s), 0 note(s)" in out
+
+
+def test_reconcile_passes_a_service_that_matches_and_names_the_service_flag(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli.reconcile, "http_get", lambda url: {})
+    assert cli.main(reconcile_args(tmp_path, "--service", "other", "--tempo", "http://t", manifest="spans: {}\n")) == 0
+    assert "other: 0 error(s)" in capsys.readouterr().out
+
+
+def test_reconcile_exits_2_when_a_backend_cannot_be_reached_or_the_window_is_wrong(tmp_path, capsys, monkeypatch):
+    def refuse(url):
+        raise RuntimeError(f"{url}: connection refused")
+    monkeypatch.setattr(cli.reconcile, "http_get", refuse)
+    assert cli.main(reconcile_args(tmp_path, "--mimir", "http://m")) == 2
+    assert "connection refused" in capsys.readouterr().err
+    assert cli.main(reconcile_args(tmp_path, "--mimir", "http://m", "--window", "soon")) == 2
+    assert "not a duration" in capsys.readouterr().err
