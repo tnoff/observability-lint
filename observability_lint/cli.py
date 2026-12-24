@@ -13,6 +13,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="check the manifests and the observability/ folder under PATH")
     check.add_argument("path", nargs="?", default=".", type=Path, help="the repo root (default: .)")
+    check.add_argument("--folder", default="observability", type=Path,
+                       help="the folder under PATH with dashboards/, alerts/ and lint.yaml (default: observability); "
+                            "with another folder, the manifests are read from under it too")
     rules = commands.add_parser("generate-rules", help="print the span-success and spans-absent alert rules of a service as YAML, and a latency rule with --latency-threshold")
     rules.add_argument("--prefix", required=True, help="the repo's rule uid prefix, e.g. oke-utilities")
     rules.add_argument("--name", required=True, help="the app's short name in the uids, e.g. jwks")
@@ -65,32 +68,43 @@ def _generate(args) -> int:
     return 0
 
 
+def _judge(found_queries: list, settings, loaded: list) -> tuple[list, list]:
+    """Every query through the datasource, span-metric and metric checks."""
+    known = manifests.names(loaded)
+    services, declared = manifests.services(loaded), manifests.metrics(loaded)
+    errors, warnings = [], []
+    for query in found_queries:
+        for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services, known["spans"]),
+                       checks.check_metrics(query, settings, declared)):
+            errors += result[0]
+            warnings += result[1]
+    return errors, warnings
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the command; the exit status is 0 when nothing failed."""
     args = build_parser().parse_args(argv)
     if args.command != "check":
         return _generate(args)
-    found = manifests.find(args.path)
+    searched = args.path if args.folder == config.FOLDER else args.path / args.folder
+    found = manifests.find(searched)
     if not found:
-        print(f"no {manifests.MANIFEST} under {args.path}", file=sys.stderr)
+        print(f"no {manifests.MANIFEST} under {searched}", file=sys.stderr)
         return 1
     loaded = [manifests.load(path) for path in found]
     known = manifests.names(loaded)
     print(f"{len(found)} manifest(s): " + ", ".join(f"{len(known[section])} {section}" for section in manifests.SECTIONS))
     try:
-        settings = config.load(args.path)
+        settings = config.load(args.path, args.folder)
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    found_queries = queries.read(args.path)
-    print(f"{len(found_queries)} quer(ies) in observability/")
-    services = manifests.services(loaded)
-    errors, warnings = layout.read(args.path)
-    for query in found_queries:
-        for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services, known["spans"])):
-            errors += result[0]
-            warnings += result[1]
-    if (args.path / "observability").is_dir():  # a repo that has not onboarded yet has no alerts to ask for
+    found_queries = queries.read(args.path, args.folder)
+    print(f"{len(found_queries)} quer(ies) in {args.folder}/")
+    errors, warnings = layout.read(args.path, args.folder)
+    judged = _judge(found_queries, settings, loaded)
+    errors, warnings = errors + judged[0], warnings + judged[1]
+    if (args.path / args.folder).is_dir():  # a repo that has not onboarded yet has no alerts to ask for
         warnings += checks.check_error_rates(manifests.serving_services(loaded), found_queries)[1]
     for warning in warnings:
         print(f"warning: {warning}")

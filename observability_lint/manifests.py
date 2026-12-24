@@ -30,6 +30,12 @@ def names(manifests: list[dict]) -> dict[str, set]:
             for section in SECTIONS}
 
 
+def metrics(manifests: list[dict]) -> dict[str, dict]:
+    """Each declared metric's entry by name, with ``.`` written as ``_`` as the metrics backend names it."""
+    return {name.replace(".", "_"): spec if isinstance(spec, dict) else {}
+            for manifest in manifests for name, spec in (manifest.get("metrics") or {}).items()}
+
+
 def services(manifests: list[dict]) -> set:
     """The service names the manifests declare, whether as ``service:`` or as the keys of ``services:``."""
     found = set()

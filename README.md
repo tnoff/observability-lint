@@ -7,10 +7,28 @@ It is part of the plan in [tnoff/docker-apps#2341](https://github.com/tnoff/dock
 **Status: early.** `check` reads the queries in `observability/` and checks the span metrics they use (below). More
 checks arrive in following changes:
 
-- every metric, span, logger and label named in a PromQL, LogQL or TraceQL selector exists in a manifest;
+- every span, logger and label named in a LogQL or TraceQL selector exists in a manifest;
 - a label used in `by()` or as a dashboard variable is bounded;
 - a service with SERVER or CONSUMER spans has an error-rate rule (a warning);
 - the datasource uids are ones docker-apps provides.
+
+## Metrics
+
+When a manifest declares any metric, every metric a PromQL query reads must be declared too, and so must the labels
+its matchers name. A histogram is declared once under its base name (`type: histogram`) and its `_bucket`, `_count`
+and `_sum` series resolve to it. A label with `values:` also limits what a matcher may say (`condition="Ready"`), and a
+`by` or `on` label must be on one of the metrics the query reads (not checked when the query rewrites labels with
+`label_replace` or `label_join`). `job` and `instance` (the scrape's) and `le` are always allowed; `up`, `ALERTS`,
+`scrape_*` and the span metrics are not judged here. A `.` in a declared name is read as `_`, as the backend names it.
+A repo whose manifests declare no metric is not judged at all.
+
+A manifest can be written by hand for series the repo does not emit itself (`source: manual`), which is how a platform
+repo says what it reads from kube-state-metrics or the metrics of a backend: name the metric as the backend exposes
+it, and list the labels the queries use.
+
+`--folder` points `check` at another folder than `observability/`, for a repo that keeps several (`check . --folder
+observability/platform`): its `dashboards/`, `alerts/` and `lint.yaml` are read from there, and so are the manifests,
+instead of every manifest in the repo.
 
 ## Span metrics
 

@@ -84,6 +84,67 @@ def check_span_metrics(query, config: Config, services: set, span_names: frozens
     return [f"{query.where}: {error}" for error in errors], [f"{query.where}: {warning}" for warning in warnings]
 
 
+# Series Prometheus makes itself, and the labels its scrape puts on every series.
+_BUILT_IN_METRICS = {"up", "ALERTS", "ALERTS_FOR_STATE"}
+_SCRAPE_LABELS = {"job", "instance"}
+_HISTOGRAM_SUFFIXES = ("_bucket", "_count", "_sum")
+_REWRITES = ("label_replace", "label_join")
+
+
+def _declared_metric(name: str, declared: dict) -> dict | None:
+    """The manifest entry of a series: its own name, or a histogram's name with the series suffix taken off."""
+    if name in declared:
+        return declared[name]
+    for suffix in _HISTOGRAM_SUFFIXES:
+        base = name.removesuffix(suffix)
+        if base != name and declared.get(base, {}).get("type") == "histogram":
+            return declared[base]
+    return None
+
+
+def _metric_label_problems(name: str, selector: promql.Selector, spec: dict) -> list:
+    labels = spec.get("labels") or {}
+    errors = []
+    for label, op, value in selector.matchers:
+        if label in labels:
+            values = (labels[label] or {}).get("values")
+            if values is not None:
+                candidates = value.split("|") if op in {"=~", "!~"} else [value]
+                if promql.PLACEHOLDER not in value and all(_WORDS.fullmatch(candidate) for candidate in candidates):
+                    errors += [f"'{name}': {label} {candidate!r} is not one of {', '.join(map(str, values))}"
+                               for candidate in candidates if candidate not in values]
+        elif label not in _ALWAYS | _SCRAPE_LABELS:
+            errors.append(f"'{name}' has no label '{label}' (labels: {', '.join(sorted(labels)) or 'none'})")
+    return errors
+
+
+def check_metrics(query, config: Config, declared: dict) -> tuple[list, list]:
+    """Check the metrics a PromQL query reads against the ones the manifests declare.
+
+    A metric must be declared, and so must the labels its matchers name (a declared enum also limits the values). The
+    labels of a ``by``/``on`` clause must be on one of the metrics the query reads, unless it rewrites labels. Span
+    metrics are the span check's, and nothing is judged when no manifest declares a metric.
+    """
+    if not declared or config.datasources.get(query.datasource) != "promql":
+        return [], []
+    parsed = promql.parse(query.text)
+    errors, specs = [], []
+    for selector in parsed.selectors:
+        name = selector.name
+        if name is None or name.startswith(config.span_metrics.prefix) or name in _BUILT_IN_METRICS or name.startswith("scrape_"):
+            continue
+        spec = _declared_metric(name, declared)
+        if spec is None:
+            errors.append(f"'{name}' is not a metric any manifest declares")
+            continue
+        specs.append(spec)
+        errors += _metric_label_problems(name, selector, spec)
+    if specs and len(specs) == len(parsed.selectors) and not any(word in query.text for word in _REWRITES):
+        known = {label for spec in specs for label in spec.get("labels") or {}} | _ALWAYS | _SCRAPE_LABELS
+        errors += [f"grouping by '{label}', which none of the metrics it reads has" for label in parsed.grouping if label not in known]
+    return [f"{query.where}: {error}" for error in errors], []
+
+
 # Datasources a dashboard can name without a uid.
 _BUILT_IN = {"-- Mixed --", "-- Grafana --", "-- Dashboard --", "grafana"}
 

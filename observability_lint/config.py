@@ -23,7 +23,8 @@ from typing import NamedTuple
 
 import yaml
 
-CONFIG = Path("observability") / "lint.yaml"
+FOLDER = Path("observability")
+CONFIG = FOLDER / "lint.yaml"
 _PREFIX = "traces_span_metrics"
 _METRICS = ("calls", "duration_bucket", "duration_count", "duration_sum")
 _LABELS = ("service_name", "span_name", "span_kind", "status_code", "job", "collector_instance_id")
@@ -79,9 +80,9 @@ def _external_spans(section) -> dict:
     return {service: frozenset(names) for service, names in section.items()}
 
 
-def load(root: Path) -> Config:
-    """The settings of the repo at ``root``; the defaults when it has no ``observability/lint.yaml``."""
-    path = root / CONFIG
+def load(root: Path, folder: Path = FOLDER) -> Config:
+    """The settings under ``root``/``folder``; the defaults when it has no ``lint.yaml``."""
+    path = root / folder / "lint.yaml"
     raw = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{CONFIG} must be a mapping")

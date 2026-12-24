@@ -1,4 +1,6 @@
 """The repo's lint settings."""
+from pathlib import Path
+
 import pytest
 
 from observability_lint import config
@@ -64,3 +66,11 @@ def test_external_spans_default_to_none_and_are_read_as_sets_per_service(tmp_pat
     assert config.load(tmp_path).external_spans == {}
     write(tmp_path, "external_spans:\n  ingress-nginx: [ingress app, ingress other]\n")
     assert config.load(tmp_path).external_spans == {"ingress-nginx": frozenset({"ingress app", "ingress other"})}
+
+
+def test_the_settings_are_read_from_another_folder(tmp_path):
+    folder = tmp_path / "observability" / "platform"
+    folder.mkdir(parents=True)
+    (folder / "lint.yaml").write_text("span_metrics: {enabled: true}\n", encoding="utf-8")
+    assert config.load(tmp_path, Path("observability/platform")).span_metrics.enabled
+    assert not config.load(tmp_path).span_metrics.enabled

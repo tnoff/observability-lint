@@ -30,3 +30,8 @@ def test_serving_services_are_those_with_server_or_consumer_spans():
               "spans": {"run": {"kind": ["internal", "Consumer"]}, "probe": {"kind": "internal"}}}
     batch = {"service": "batch", "spans": {"run": {"kind": "internal"}}}
     assert manifests.serving_services([owned, worker, batch, {}]) == {"web", "sync"}
+
+
+def test_metrics_are_named_as_the_backend_names_them(tmp_path):
+    loaded = [{"metrics": {"orders.placed": {"type": "counter"}, "plain": None}}, {"spans": {}}, {"metrics": None}]
+    assert manifests.metrics(loaded) == {"orders_placed": {"type": "counter"}, "plain": {}}
