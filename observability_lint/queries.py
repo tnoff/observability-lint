@@ -93,9 +93,9 @@ def alert_queries(path: Path) -> list[Query]:
     return found
 
 
-def read(root: Path) -> list[Query]:
-    """Every query under ``root``/observability, dashboards first, files in name order."""
-    folder = root / "observability"
+def read(root: Path, folder: Path = Path("observability")) -> list[Query]:
+    """Every query under ``root``/``folder``, dashboards first, files in name order."""
+    folder = root / folder
     queries = []
     for path in sorted((folder / "dashboards").glob("*.json")):
         queries += dashboard_queries(path)

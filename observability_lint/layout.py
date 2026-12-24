@@ -129,9 +129,9 @@ def check_grid(source: str, dashboard: dict) -> tuple[list, list]:
     return errors, warnings
 
 
-def read(root: Path) -> tuple[list, list]:
-    """Run the file checks over every dashboard and alert file under ``root``/observability."""
-    folder = root / "observability"
+def read(root: Path, folder: Path = Path("observability")) -> tuple[list, list]:
+    """Run the file checks over every dashboard and alert file under ``root``/``folder``."""
+    folder = root / folder
     errors, warnings = [], []
     dashboards = {}
     for path in sorted((folder / "dashboards").glob("*.json")):

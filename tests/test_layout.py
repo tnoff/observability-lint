@@ -1,5 +1,6 @@
 """Uid lengths and the dashboard grid."""
 import json
+from pathlib import Path
 
 import yaml
 
@@ -129,3 +130,11 @@ def test_read_checks_the_links_against_the_dashboards_of_the_folder(tmp_path):
         {"title": "Bad", "uid": "b", "annotations": {"__dashboardUid__": "d", "__panelId__": "3"}}]}}), encoding="utf-8")
     errors, _ = layout.read(tmp_path)
     assert errors == ["a.yaml: rule 'Bad': links to panel 3 of dashboard 'd', which has no such panel"]
+
+
+def test_read_takes_another_folder(tmp_path):
+    folder = tmp_path / "observability" / "platform"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"uid": LONG, "panels": []}), encoding="utf-8")
+    assert len(layout.read(tmp_path, Path("observability/platform"))[0]) == 1
+    assert layout.read(tmp_path) == ([], [])

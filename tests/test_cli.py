@@ -81,3 +81,30 @@ def test_check_reports_a_long_uid_and_a_short_row(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "FAIL: d.json: uid" in out
     assert "warning: d.json: row at y=0 fills 12 of 24 columns" in out
+
+
+def platform(tmp_path, expr):
+    """A repo whose dashboards live in observability/platform, with a manifest there and another elsewhere."""
+    folder = tmp_path / "observability" / "platform"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"panels": [
+        {"title": "P", "datasource": {"uid": "mimir"}, "targets": [{"refId": "A", "expr": expr}]}]}), encoding="utf-8")
+    (folder / "telemetry.yaml").write_text("source: manual\nmetrics:\n  kube_pod_info:\n    labels:\n      namespace: {bounded_by: x}\n", encoding="utf-8")
+    (tmp_path / "telemetry.yaml").write_text("metrics:\n  elsewhere: {}\n", encoding="utf-8")
+    return ["check", str(tmp_path), "--folder", "observability/platform"]
+
+
+def test_check_reads_another_folder_and_only_its_manifests(tmp_path, capsys):
+    assert cli.main(platform(tmp_path, 'kube_pod_info{namespace="a"}')) == 0
+    assert capsys.readouterr().out == ("1 manifest(s): 1 metrics, 0 spans, 0 logs\n"
+                                        "1 quer(ies) in observability/platform/\n")
+
+
+def test_check_fails_on_a_metric_no_manifest_declares(tmp_path, capsys):
+    assert cli.main(platform(tmp_path, "kube_pod_ghost")) == 1
+    assert "FAIL: d.json: P (A): 'kube_pod_ghost' is not a metric any manifest declares" in capsys.readouterr().out
+
+
+def test_check_fails_when_the_folder_has_no_manifest(tmp_path, capsys):
+    assert cli.main(["check", str(tmp_path), "--folder", "observability/platform"]) == 1
+    assert f"no telemetry.yaml under {tmp_path / 'observability' / 'platform'}" in capsys.readouterr().err

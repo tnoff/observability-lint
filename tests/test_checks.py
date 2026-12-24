@@ -1,5 +1,5 @@
 """The span-metrics check."""
-from observability_lint import checks, config
+from observability_lint import checks, config, manifests
 from observability_lint.queries import Query
 
 
@@ -132,3 +132,75 @@ def test_an_external_service_reads_only_the_span_names_declared_for_it(tmp_path)
 def test_a_service_that_is_not_external_still_warns(tmp_path):
     _, warnings = run(tmp_path, EDGE.replace('"edge"', '"other"'), services={"svc"}, yaml_text=EXTERNAL)
     assert len(warnings) == 1 and "service_name 'other' is not a service any manifest" in warnings[0]
+
+
+DECLARED = {
+    "kube_pod_info": {"type": "gauge", "labels": {"namespace": {"bounded_by": "x"}, "pod": {"bounded_by": "x"}}},
+    "kube_node_status_condition": {"type": "gauge", "labels": {"condition": {"values": ["Ready", "DiskPressure"]}, "status": {"values": ["true", "false"]}}},
+    "loki_request_duration_seconds": {"type": "histogram", "labels": {"status_code": {"bounded_by": "x"}}},
+    "loki_discarded_samples_total": {"type": "counter"},
+}
+
+
+def metrics(tmp_path, text, declared=None, datasource="mimir"):
+    return checks.check_metrics(Query("d.json: p (A)", datasource, text), settings(tmp_path), DECLARED if declared is None else declared)
+
+
+def test_a_declared_metric_with_declared_labels_passes(tmp_path):
+    assert metrics(tmp_path, 'sum by (namespace) (kube_pod_info{namespace="a", job="kube-state-metrics"})') == ([], [])
+    assert metrics(tmp_path, 'sum(rate(loki_discarded_samples_total[5m]))') == ([], [])
+
+
+def test_a_histograms_series_suffixes_resolve_to_it(tmp_path):
+    assert metrics(tmp_path, 'sum by (le, status_code) (rate(loki_request_duration_seconds_bucket[5m]))') == ([], [])
+    errors, _ = metrics(tmp_path, "loki_discarded_samples_total_bucket")
+    assert len(errors) == 1 and "'loki_discarded_samples_total_bucket' is not a metric any manifest declares" in errors[0]
+
+
+def test_an_undeclared_metric_is_an_error(tmp_path):
+    errors, warnings = metrics(tmp_path, "rate(node_cpu_seconds_total[5m])")
+    assert not warnings
+    assert errors == ["d.json: p (A): 'node_cpu_seconds_total' is not a metric any manifest declares"]
+
+
+def test_an_undeclared_label_is_an_error_and_scrape_labels_are_not(tmp_path):
+    errors, _ = metrics(tmp_path, 'kube_pod_info{node="a", instance="b", job="c"}')
+    assert len(errors) == 1 and "'kube_pod_info' has no label 'node' (labels: namespace, pod)" in errors[0]
+    errors, _ = metrics(tmp_path, "loki_discarded_samples_total{reason=\"x\"}")
+    assert len(errors) == 1 and "(labels: none)" in errors[0]
+
+
+def test_a_value_outside_a_declared_enum_is_an_error(tmp_path):
+    errors, _ = metrics(tmp_path, 'kube_node_status_condition{condition="Reddy", status=~"true|maybe"}')
+    assert len(errors) == 2
+    assert "condition 'Reddy' is not one of Ready, DiskPressure" in errors[0]
+    assert "status 'maybe' is not one of true, false" in errors[1]
+    assert metrics(tmp_path, 'kube_node_status_condition{condition=~"Ready|DiskPressure", status!="false"}') == ([], [])
+    assert metrics(tmp_path, 'kube_node_status_condition{condition=~".*", status="$status"}') == ([], [])
+
+
+def test_a_grouping_label_must_be_on_a_metric_the_query_reads(tmp_path):
+    errors, _ = metrics(tmp_path, "sum by (node) (kube_pod_info)")
+    assert errors == ["d.json: p (A): grouping by 'node', which none of the metrics it reads has"]
+    assert metrics(tmp_path, "kube_pod_info and on (namespace, pod) kube_pod_info") == ([], [])
+
+
+def test_grouping_is_not_judged_when_labels_are_rewritten_or_a_selector_is_unjudged(tmp_path):
+    assert metrics(tmp_path, 'sum by (reason) (label_replace(kube_pod_info, "reason", "x", "", ""))') == ([], [])
+    assert metrics(tmp_path, "sum by (node) (kube_pod_info * on (pod) {__name__=~\"x\"})") == ([], [])
+    errors, _ = metrics(tmp_path, "sum by (node) (ghost_metric)")
+    assert len(errors) == 1 and "not a metric any manifest declares" in errors[0]
+
+
+def test_span_metrics_built_in_series_and_scrape_series_are_not_judged(tmp_path):
+    assert metrics(tmp_path, 'sum(traces_span_metrics_calls{service_name="x"}) / up{job="a"} + scrape_duration_seconds + ALERTS') == ([], [])
+
+
+def test_nothing_is_judged_without_declared_metrics_or_for_another_language(tmp_path):
+    assert metrics(tmp_path, "ghost_metric", declared={}) == ([], [])
+    assert metrics(tmp_path, "ghost_metric", datasource="tempo") == ([], [])
+    assert metrics(tmp_path, "ghost_metric", datasource=None) == ([], [])
+
+
+def test_a_metric_declared_with_dots_and_an_empty_entry_still_resolves(tmp_path):
+    assert metrics(tmp_path, "orders_placed", declared=manifests.metrics([{"metrics": {"orders.placed": None}}])) == ([], [])

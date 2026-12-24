@@ -1,5 +1,6 @@
 """Reading queries out of dashboards and alert rule groups."""
 import json
+from pathlib import Path
 
 import yaml
 
@@ -77,4 +78,12 @@ def test_read_walks_the_observability_folder_dashboards_first(tmp_path):
 
 
 def test_a_repo_without_observability_has_no_queries(tmp_path):
+    assert not queries.read(tmp_path)
+
+
+def test_read_takes_another_folder(tmp_path):
+    folder = tmp_path / "observability" / "platform"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"panels": [{"targets": [{"expr": "up"}]}]}), encoding="utf-8")
+    assert [query.where for query in queries.read(tmp_path, Path("observability/platform"))] == ["d.json: panel ? (?)"]
     assert not queries.read(tmp_path)
