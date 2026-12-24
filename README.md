@@ -60,6 +60,34 @@ external_spans:
 
 A query on that `service_name` is not warned about, and its exact `span_name` must be one of the names listed.
 
+## Reconciling with the backends
+
+`check` reads files. `reconcile` reads the running system, so a manifest that says one thing while the service does
+another shows up. It only reads, and it needs the backends' URLs (a `kubectl port-forward` to Mimir and Tempo does):
+
+```bash
+observability-lint reconcile --manifest discord_db/telemetry.yaml --service discord-db \
+    --mimir http://localhost:9009 --tempo http://localhost:3200 --window 24h
+```
+
+`--service` is the metrics' `job` and the spans' `service.name` (default: the manifest's `service:`).
+
+- **Metrics** (Mimir). A series present now that no manifest metric explains is an error, once per metric family. A
+  metric the service stopped emitting in the window (a rename at the last deploy) is a note, not drift. For a declared
+  metric that is present, a label the backend has and the manifest lacks is an error, and so are label values outside a
+  `values` list and more values than `max_values`. A declared metric that was not emitted is a warning: a counter that
+  only exists after its first event is normal. A metric that looks like an instrumentation library's (`db_client_*`,
+  `http_client_*`, ...) is only a warning when the manifest ignores `opentelemetry.instrumentation.` scopes, which
+  Mimir cannot tell apart from the service's own.
+- **Spans** (Tempo). A span name or attribute key emitted and not declared is an error and a declared span that was not
+  emitted is a warning. Spans from the scopes in `ignore.scopes` are left out by the query itself, and `ignore.spans` and
+  `ignore.attributes` prefixes (and `code.`) are skipped. Attribute values are not compared yet.
+- Logs are not compared.
+
+It exits 1 when it finds an error, and 2 when it cannot run. The window is how far back counts as emitted: a span
+that only a weekly job emits needs `--window 7d`, and the retention of the backend caps it. A manifest older than the
+deployed image reports drift that is only lag, so run it against the manifest of the deployed version.
+
 ## Uids and the dashboard grid
 
 `check` also reads the files themselves. A rule `uid` in `alerts/*.yaml` or a dashboard `uid` longer than 40 bytes is an

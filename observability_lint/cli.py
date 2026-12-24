@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from observability_lint import checks, config, generate, layout, manifests, queries
+from observability_lint import checks, config, generate, layout, manifests, queries, reconcile
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,6 +16,12 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--folder", default="observability", type=Path,
                        help="the folder under PATH with dashboards/, alerts/ and lint.yaml (default: observability); "
                             "with another folder, the manifests are read from under it too")
+    live = commands.add_parser("reconcile", help="compare a manifest with the metrics and spans the backends hold for its service")
+    live.add_argument("--manifest", required=True, type=Path, help="the telemetry.yaml to compare")
+    live.add_argument("--service", help="the service name in the backends (the metrics' job, the spans' service.name); default: the manifest's `service`")
+    live.add_argument("--mimir", help="Mimir's base URL, e.g. http://localhost:9009; without it metrics are not compared")
+    live.add_argument("--tempo", help="Tempo's base URL, e.g. http://localhost:3200; without it spans are not compared")
+    live.add_argument("--window", default="24h", help="how far back counts as emitted, e.g. 24h or 7d (default: 24h)")
     rules = commands.add_parser("generate-rules", help="print the span-success and spans-absent alert rules of a service as YAML, and a latency rule with --latency-threshold")
     rules.add_argument("--prefix", required=True, help="the repo's rule uid prefix, e.g. oke-utilities")
     rules.add_argument("--name", required=True, help="the app's short name in the uids, e.g. jwks")
@@ -68,6 +74,26 @@ def _generate(args) -> int:
     return 0
 
 
+def _reconcile(args) -> int:
+    """Run ``reconcile``: 1 when the service emits what no manifest declares, 2 when it cannot run."""
+    manifest = manifests.load(args.manifest)
+    service = args.service or manifest.get("service")
+    if not service or not (args.mimir or args.tempo):
+        print("error: reconcile needs --service (or a `service:` in the manifest) and --mimir or --tempo", file=sys.stderr)
+        return 2
+    try:
+        report = reconcile.run(reconcile.http_get, manifest, service, {"mimir": args.mimir, "tempo": args.tempo},
+                               reconcile.seconds(args.window))
+    except (RuntimeError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    for label, found in (("FAIL", report.errors), ("warning", report.warnings), ("note", report.notes)):
+        for line in found:
+            print(f"{label}: {line}")
+    print(f"{service}: {len(report.errors)} error(s), {len(report.warnings)} warning(s), {len(report.notes)} note(s)")
+    return 1 if report.errors else 0
+
+
 def _judge(found_queries: list, settings, loaded: list) -> tuple[list, list]:
     """Every query through the datasource, span-metric and metric checks."""
     known = manifests.names(loaded)
@@ -84,6 +110,8 @@ def _judge(found_queries: list, settings, loaded: list) -> tuple[list, list]:
 def main(argv: list[str] | None = None) -> int:
     """Run the command; the exit status is 0 when nothing failed."""
     args = build_parser().parse_args(argv)
+    if args.command == "reconcile":
+        return _reconcile(args)
     if args.command != "check":
         return _generate(args)
     searched = args.path if args.folder == config.FOLDER else args.path / args.folder
