@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.0] - 2026-12-24
+
+### Changed
+
+- `check` now checks the metrics a PromQL query reads against the manifests: when any manifest declares a metric, every other metric a query names must be declared, with the labels its matchers and `by`/`on` clauses use and, for a label with `values`, the values it matches. A histogram is declared once and its `_bucket`, `_count` and `_sum` series resolve to it. `check --folder DIR` reads `dashboards/`, `alerts/`, `lint.yaml` and the manifests from another folder than `observability/`, so a repo can check an `observability/platform/` of hand-written manifests.
+
 ## [0.12.0] - 2026-12-23
 
 ### Changed
