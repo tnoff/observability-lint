@@ -16,6 +16,9 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--folder", default="observability", type=Path,
                        help="the folder under PATH with dashboards/, alerts/ and lint.yaml (default: observability); "
                             "with another folder, the manifests are read from under it too")
+    check.add_argument("--no-manifests", action="store_true",
+                       help="the folder has no telemetry.yaml because it only reads other components' telemetry (a system folder): "
+                            "check its layout, uids, panel links and datasources, but not its queries against any manifest")
     live = commands.add_parser("reconcile", help="compare a manifest with the metrics and spans the backends hold for its service")
     live.add_argument("--manifest", required=True, type=Path, help="the telemetry.yaml to compare")
     live.add_argument("--service", help="the service name in the backends (the metrics' job, the spans' service.name); default: the manifest's `service`")
@@ -94,17 +97,49 @@ def _reconcile(args) -> int:
     return 1 if report.errors else 0
 
 
-def _judge(found_queries: list, settings, loaded: list) -> tuple[list, list]:
-    """Every query through the datasource, span-metric and metric checks."""
+def _judge(found_queries: list, settings, loaded: list, structural: bool = False) -> tuple[list, list]:
+    """Every query through the datasource check, and unless ``structural`` through the span-metric and metric checks."""
     known = manifests.names(loaded)
     services, declared = manifests.services(loaded), manifests.metrics(loaded)
     errors, warnings = [], []
     for query in found_queries:
-        for result in (checks.check_datasource(query, settings), checks.check_span_metrics(query, settings, services, known["spans"]),
-                       checks.check_metrics(query, settings, declared)):
+        results = [checks.check_datasource(query, settings)]
+        if not structural:
+            results += [checks.check_span_metrics(query, settings, services, known["spans"]), checks.check_metrics(query, settings, declared)]
+        for result in results:
             errors += result[0]
             warnings += result[1]
     return errors, warnings
+
+
+def _check(args) -> int:
+    """Run ``check``: 1 when something failed, 2 when lint.yaml is wrong."""
+    searched = args.path if args.folder == config.FOLDER else args.path / args.folder
+    found = [] if args.no_manifests else manifests.find(searched)
+    if not found and not args.no_manifests:
+        print(f"no {manifests.MANIFEST} under {searched} (--no-manifests if it only reads other components' telemetry)", file=sys.stderr)
+        return 1
+    loaded = [manifests.load(path) for path in found]
+    known = manifests.names(loaded)
+    if loaded:
+        print(f"{len(found)} manifest(s): " + ", ".join(f"{len(known[section])} {section}" for section in manifests.SECTIONS))
+    try:
+        settings = config.load(args.path, args.folder)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    found_queries = queries.read(args.path, args.folder)
+    print(f"{len(found_queries)} quer(ies) in {args.folder}/")
+    errors, warnings = layout.read(args.path, args.folder)
+    judged = _judge(found_queries, settings, loaded, args.no_manifests)
+    errors, warnings = errors + judged[0], warnings + judged[1]
+    if loaded and (args.path / args.folder).is_dir():  # a repo that has not onboarded yet has no alerts to ask for
+        warnings += checks.check_error_rates(manifests.serving_services(loaded), found_queries)[1]
+    for warning in warnings:
+        print(f"warning: {warning}")
+    for error in errors:
+        print(f"FAIL: {error}")
+    return 1 if errors else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -114,28 +149,4 @@ def main(argv: list[str] | None = None) -> int:
         return _reconcile(args)
     if args.command != "check":
         return _generate(args)
-    searched = args.path if args.folder == config.FOLDER else args.path / args.folder
-    found = manifests.find(searched)
-    if not found:
-        print(f"no {manifests.MANIFEST} under {searched}", file=sys.stderr)
-        return 1
-    loaded = [manifests.load(path) for path in found]
-    known = manifests.names(loaded)
-    print(f"{len(found)} manifest(s): " + ", ".join(f"{len(known[section])} {section}" for section in manifests.SECTIONS))
-    try:
-        settings = config.load(args.path, args.folder)
-    except ValueError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    found_queries = queries.read(args.path, args.folder)
-    print(f"{len(found_queries)} quer(ies) in {args.folder}/")
-    errors, warnings = layout.read(args.path, args.folder)
-    judged = _judge(found_queries, settings, loaded)
-    errors, warnings = errors + judged[0], warnings + judged[1]
-    if (args.path / args.folder).is_dir():  # a repo that has not onboarded yet has no alerts to ask for
-        warnings += checks.check_error_rates(manifests.serving_services(loaded), found_queries)[1]
-    for warning in warnings:
-        print(f"warning: {warning}")
-    for error in errors:
-        print(f"FAIL: {error}")
-    return 1 if errors else 0
+    return _check(args)

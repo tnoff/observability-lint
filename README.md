@@ -30,6 +30,11 @@ it, and list the labels the queries use.
 observability/platform`): its `dashboards/`, `alerts/` and `lint.yaml` are read from there, and so are the manifests,
 instead of every manifest in the repo.
 
+`--no-manifests` is for a folder that has none because it only reads other components' telemetry, such as a system
+dashboard with a tile for each of a system's parts (`check . --folder observability/systems/hathor --no-manifests`). It
+still checks the layout, uids, panel links and datasources, but not the queries against a manifest: the metrics and spans
+they read are declared in the repos of the components that emit them.
+
 ## Span metrics
 
 The collector turns spans into metrics (`traces_span_metrics_*`), so no manifest declares them. A repo says whether
