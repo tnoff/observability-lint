@@ -149,3 +149,28 @@ def test_reconcile_exits_2_when_a_backend_cannot_be_reached_or_the_window_is_wro
     assert "connection refused" in capsys.readouterr().err
     assert cli.main(reconcile_args(tmp_path, "--mimir", "http://m", "--window", "soon")) == 2
     assert "not a duration" in capsys.readouterr().err
+
+
+def system_folder(tmp_path, datasource="mimir"):
+    """A folder with a dashboard and an alert that read other components' metrics, and no telemetry.yaml."""
+    folder = tmp_path / "observability" / "systems" / "demo"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "alerts").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"uid": "demo", "panels": [
+        {"id": 1, "type": "stat", "title": "t", "datasource": {"uid": datasource},
+         "targets": [{"expr": 'sum(traces_span_metrics_calls{service_name="other", span_name="x"})'}]}]}), encoding="utf-8")
+    return ["check", str(tmp_path), "--folder", "observability/systems/demo", "--no-manifests"]
+
+
+def test_no_manifests_checks_a_folder_that_reads_other_components_telemetry(tmp_path, capsys):
+    args = system_folder(tmp_path)
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "manifest(s)" not in out and "1 quer(ies) in observability/systems/demo/" in out
+    assert cli.main(args[:-1]) == 1
+    assert "--no-manifests if it only reads" in capsys.readouterr().err
+
+
+def test_no_manifests_still_checks_the_datasource(tmp_path, capsys):
+    assert cli.main(system_folder(tmp_path, datasource="nope")) == 1
+    assert "datasource 'nope' is not one of" in capsys.readouterr().out
