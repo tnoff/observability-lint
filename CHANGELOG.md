@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.15.0] - 2026-12-26
+
+### Changed
+
+- `check --no-manifests` checks a folder that has no telemetry.yaml because it only reads other components' telemetry, such as a system dashboard: layout, uids, panel links and datasources, but not its queries against a manifest. Without the flag, a folder with no manifest still fails, and the message now names the flag.
+
 ## [0.14.0] - 2026-12-24
 
 ### Changed
