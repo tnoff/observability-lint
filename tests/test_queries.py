@@ -45,6 +45,13 @@ def test_a_panel_without_ids_or_targets_is_named_anyway(tmp_path):
     assert queries.dashboard_queries(path) == [queries.Query("d.json: panel ? (?)", None, "up")]
 
 
+def test_a_library_panel_model_gives_its_targets(tmp_path):
+    path = tmp_path / "p.json"
+    model = {"name": "S3", "title": "S3 calls", "datasource": {"uid": "mimir"}, "targets": [{"refId": "A", "expr": "sum(up)"}, {"refId": "B"}]}
+    path.write_text(json.dumps(model), encoding="utf-8")
+    assert queries.library_panel_queries(path) == [queries.Query("p.json: S3 calls (A)", "mimir", "sum(up)")]
+
+
 RULE_GROUP = {
     "apiVersion": "grafana.integreatly.org/v1beta1", "kind": "GrafanaAlertRuleGroup", "metadata": {"name": "g"},
     "spec": {"folderRef": "f", "interval": "1m", "rules": [{
@@ -70,11 +77,13 @@ def test_alert_queries_skip_server_side_expressions_and_other_kinds(tmp_path):
 def test_read_walks_the_observability_folder_dashboards_first(tmp_path):
     folder = tmp_path / "observability"
     (folder / "dashboards").mkdir(parents=True)
+    (folder / "library-panels").mkdir()
     (folder / "alerts").mkdir()
+    (folder / "library-panels" / "p.json").write_text(json.dumps({"name": "P", "targets": [{"expr": "sum(up)"}]}), encoding="utf-8")
     (folder / "dashboards" / "d.json").write_text(json.dumps({"panels": [{"targets": [{"expr": "up"}]}]}), encoding="utf-8")
     (folder / "alerts" / "a.yml").write_text(yaml.safe_dump(RULE_GROUP), encoding="utf-8")
     (folder / "alerts" / "notes.txt").write_text("not read", encoding="utf-8")
-    assert [query.where.split(":")[0] for query in queries.read(tmp_path)] == ["d.json", "a.yml", "a.yml", "a.yml"]
+    assert [query.where.split(":")[0] for query in queries.read(tmp_path)] == ["d.json", "p.json", "a.yml", "a.yml", "a.yml"]
 
 
 def test_a_repo_without_observability_has_no_queries(tmp_path):

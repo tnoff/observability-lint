@@ -35,6 +35,12 @@ dashboard with a tile for each of a system's parts (`check . --folder observabil
 still checks the layout, uids, panel links and datasources, but not the queries against a manifest: the metrics and spans
 they read are declared in the repos of the components that emit them.
 
+`library-panels/*.json` are the models of Grafana library panels, a panel a library repo owns and system dashboards embed
+by uid and name. The Operator's `GrafanaLibraryPanel` takes the file as the panel itself, so it is a bare panel: its
+queries are checked like a dashboard panel's, and a file with no `name` (Grafana names the library panel from it, not from
+`title`) or no `type` fails. A dashboard panel with a `libraryPanel` reference needs both its `uid` and its `name`.
+Library panels read a variable the embedding dashboard defines, so the check cannot see it; run their queries once by hand.
+
 ## Span metrics
 
 The collector turns spans into metrics (`traces_span_metrics_*`), so no manifest declares them. A repo says whether
