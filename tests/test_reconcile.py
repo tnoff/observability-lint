@@ -115,10 +115,17 @@ def test_a_label_the_backend_does_not_have_or_that_is_unbounded_is_not_fetched()
     assert not any("/label/" in url and "__name__" not in url for url in backend.urls)
 
 
-def tempo(names=(), tags=()):
+def tempo(names=(), tags=(), kept=()):
+    """Tempo's answers: the span names, and the tags it lists for the service whichever scope they come from. ``kept``
+    are the tags that a span outside the ignored scopes carries, which the search answers for one key at a time."""
+    def search(query):
+        key = query["q"][0].split(" && span.")[1].split(" != nil")[0]
+        return {"traces": [{"traceID": "t"}] if key in kept else []}
+
     return Backend(**{
         "/api/v2/search/tag/span:name/values": {"tagValues": [{"type": "string", "value": name} for name in names] + [{}]},
         "/api/v2/search/tags": {"scopes": [{"name": "span", "tags": list(tags)}]},
+        "/api/search": search,
     })
 
 
@@ -150,6 +157,33 @@ def test_the_trace_filter_leaves_out_the_manifests_ignored_scopes():
     plain = tempo()
     run_spans(plain, {})
     assert urllib.parse.parse_qs(urllib.parse.urlparse(plain.urls[0]).query)["q"] == ['{resource.service.name="svc"}']
+
+
+def test_an_attribute_only_an_ignored_scope_sets_is_not_drift():
+    """Tempo lists a service's tags whichever scope sets them, so a tag is checked against the spans that are kept."""
+    manifest = {"ignore": {"scopes": ["opentelemetry.instrumentation."]}}
+    backend = tempo(tags=["http.method", "queue.id", "code.lineno"], kept=["queue.id"])
+    errors = run_spans(backend, manifest)[0]
+    assert errors == ["span attribute 'queue.id' is emitted but no span in the manifest declares it"]
+    search = [urllib.parse.parse_qs(urllib.parse.urlparse(url).query) for url in backend.urls if "/api/search?" in url]
+    assert [query["q"][0] for query in search] == [
+        '{resource.service.name="svc" && span.http.method != nil && instrumentation:name !~ "opentelemetry.instrumentation..*"}',
+        '{resource.service.name="svc" && span.queue.id != nil && instrumentation:name !~ "opentelemetry.instrumentation..*"}']
+    assert all(query["limit"] == ["1"] for query in search)
+
+
+def test_an_attribute_name_with_odd_characters_is_quoted_in_the_search():
+    manifest = {"ignore": {"scopes": ["lib."]}}
+    backend = tempo(tags=['odd key"'], kept=[])
+    run_spans(backend, manifest)
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(backend.urls[-1]).query)["q"][0]
+    assert 'span."odd key\\"" != nil' in query
+
+
+def test_without_ignored_scopes_the_tag_list_is_taken_as_it_is():
+    backend = tempo(tags=["x"])
+    assert run_spans(backend, {})[0] == ["span attribute 'x' is emitted but no span in the manifest declares it"]
+    assert not any("/api/search?" in url for url in backend.urls)
 
 
 def test_run_joins_the_backends_it_was_given_and_defaults_to_now():

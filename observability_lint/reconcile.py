@@ -176,20 +176,35 @@ def _declared_spans(manifest: dict, service: str) -> dict:
     return {name: declared.get(name) or {} for name in owned} if owned is not None else {name: spec or {} for name, spec in declared.items()}
 
 
-def _trace_query(service: str, manifest: dict) -> str:
+def _trace_query(service: str, manifest: dict, condition: str = "") -> str:
     """The TraceQL filter for the service, leaving out the scopes the manifest ignores. A TraceQL string takes no
-    backslash escapes, so a scope's dots stay as they are and match any character."""
+    backslash escapes, so a scope's dots stay as they are and match any character. ``condition`` is one more test on
+    the span, such as the attribute it must carry."""
     scopes = _scope_prefixes(manifest)
     exclude = f' && instrumentation:name !~ "{"|".join(scope + ".*" for scope in scopes)}"' if scopes else ""
-    return '{resource.service.name="%s"%s}' % (service, exclude)
+    return '{resource.service.name="%s"%s%s}' % (service, f" && {condition}" if condition else "", exclude)
 
 
-def _attribute_errors(get: Callable, base: str, args: dict, declared: dict, ignore: dict) -> list:
+def _attribute(key: str) -> str:
+    """A span attribute as TraceQL writes it: bare when it is a plain dotted name, quoted when it is not."""
+    return f"span.{key}" if re.fullmatch(r"[A-Za-z_][\w.]*", key) else 'span."%s"' % key.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _kept(get: Callable, base: str, args: dict, service: str, manifest: dict, key: str) -> bool:
+    """Whether a span outside the ignored scopes carries the attribute. Tempo's tag list is the service's tags whichever
+    scope sets them and takes no account of the filter, so each tag is looked for in the spans that are kept."""
+    query = _trace_query(service, manifest, f"{_attribute(key)} != nil")
+    return bool(get(_url(base, "/api/search", q=query, limit=1, start=args["start"], end=args["end"])).get("traces"))
+
+
+def _attribute_errors(get: Callable, base: str, args: dict, declared: dict, manifest: dict, service: str) -> list:
     keys = {key for scope in get(_url(base, "/api/v2/search/tags", scope="span", **args)).get("scopes", []) for key in scope.get("tags", [])}
     known = {key for spec in declared.values() for key in spec.get("attributes") or {}}
-    skipped = [*_ATTRIBUTES_ALWAYS_IGNORED, *(ignore.get("attributes") or [])]
-    return [f"span attribute '{key}' is emitted but no span in the manifest declares it" for key in sorted(keys - known)
-            if not _prefix(key, skipped)]
+    skipped = [*_ATTRIBUTES_ALWAYS_IGNORED, *((manifest.get("ignore") or {}).get("attributes") or [])]
+    found = [key for key in sorted(keys - known) if not _prefix(key, skipped)]
+    if _scope_prefixes(manifest):
+        found = [key for key in found if _kept(get, base, args, service, manifest, key)]
+    return [f"span attribute '{key}' is emitted but no span in the manifest declares it" for key in found]
 
 
 def spans(get: Callable, base: str, manifest: dict, service: str, window: int, now: int) -> Report:
@@ -202,7 +217,7 @@ def spans(get: Callable, base: str, manifest: dict, service: str, window: int, n
     errors = [f"span '{name}' is emitted but no manifest declares it" for name in sorted(seen - set(declared))
               if not _prefix(name, ignore.get("spans") or [])]
     warnings = [f"span '{name}' is declared but was not emitted in the window" for name in sorted(set(declared) - seen)]
-    return Report(errors + _attribute_errors(get, base, args, declared, ignore), warnings, [])
+    return Report(errors + _attribute_errors(get, base, args, declared, manifest, service), warnings, [])
 
 
 def run(get: Callable, manifest: dict, service: str, urls: dict, window: int, now: int | None = None) -> Report:
