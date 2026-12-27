@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.0] - 2026-12-27
+
+### Changed
+
+- The check reads library panels: the queries of `library-panels/*.json` are checked like a dashboard panel's, a library panel file with no `name` or no `type` fails (the Operator names a library panel from the model's name, not its title, and an unnamed one cannot be embedded), and a dashboard panel that embeds a library panel needs both its `uid` and its `name`.
+
 ## [0.15.1] - 2026-12-27
 
 ### Changed
