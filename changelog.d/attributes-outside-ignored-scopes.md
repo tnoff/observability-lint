@@ -1,1 +1,0 @@
-Reconcile no longer reports a span attribute that only the manifest's ignored scopes set. Tempo's tag list covers every scope a service emits and takes no account of the trace filter, so each undeclared tag is now looked for with a search in the spans that are kept; a service whose manifest ignores no scope is read as before.
