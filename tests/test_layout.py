@@ -91,6 +91,41 @@ def test_read_checks_every_file(tmp_path):
     assert layout.read(tmp_path / "missing") == ([], [])
 
 
+def test_a_library_panel_needs_a_name_and_a_type():
+    good = {"name": "S3 calls", "title": "S3 calls", "type": "timeseries"}
+    assert layout.check_library_panel("p.json", good) == ([], [])
+    errors, warnings = layout.check_library_panel("p.json", {"title": "S3 calls", "type": "timeseries"})
+    assert errors == ["p.json: library panel has no name; the Operator takes it from the model's name, not its title"]
+    assert not warnings
+    assert layout.check_library_panel("p.json", {**good, "name": "  "})[0][0].endswith("not its title")
+    assert layout.check_library_panel("p.json", {**good, "name": 7})[0][0].endswith("not its title")
+    assert layout.check_library_panel("p.json", {"name": "n"})[0] == ["p.json: library panel has no type"]
+
+
+def test_an_embedded_library_panel_needs_its_uid_and_name():
+    def embed(reference, **extra):
+        return layout.check_library_references("d.json", {"panels": [{"id": 3, "libraryPanel": reference, **extra}]})
+    assert embed({"uid": "u", "name": "n"}) == ([], [])
+    assert layout.check_library_references("d.json", {"panels": [{"id": 1, "targets": []}]}) == ([], [])
+    assert embed({"uid": "u"}, title="S3")[0] == ["d.json: panel 'S3' embeds a library panel without its name"]
+    assert embed({"name": "n"})[0] == ["d.json: panel '3' embeds a library panel without its uid"]
+    assert embed({})[0] == ["d.json: panel '3' embeds a library panel without its uid and name"]
+    assert embed("u")[0] == ["d.json: panel '3' embeds a library panel without its uid and name"]
+
+
+def test_read_checks_library_panels_and_the_dashboards_that_embed_them(tmp_path):
+    folder = tmp_path / "observability"
+    (folder / "dashboards").mkdir(parents=True)
+    (folder / "library-panels").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"panels": [panel(0, 0, 24, libraryPanel={"uid": "u"})]}), encoding="utf-8")
+    (folder / "library-panels" / "p.json").write_text(json.dumps({"title": "P"}), encoding="utf-8")
+    errors, warnings = layout.read(tmp_path)
+    assert errors == ["d.json: panel 'P' embeds a library panel without its name",
+                      "p.json: library panel has no name; the Operator takes it from the model's name, not its title",
+                      "p.json: library panel has no type"]
+    assert warnings == []
+
+
 DASHBOARDS = {"d": {"1", "4"}}
 
 

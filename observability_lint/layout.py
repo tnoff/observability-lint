@@ -1,9 +1,12 @@
-"""Checks of the files themselves rather than of the queries in them: uid lengths and the dashboard grid.
+"""Checks of the files themselves rather than of the queries in them: uid lengths, library panels and the dashboard grid.
 
-Both are mechanical mistakes that render and apply cleanly until Grafana or Flux sees them:
+These are mechanical mistakes that render and apply cleanly until Grafana or Flux sees them:
 
 * A ``GrafanaAlertRuleGroup`` rule ``uid`` and a dashboard ``uid`` are limited to 40 bytes. One byte over and the
   Operator rejects the whole group, so nothing in the folder is applied.
+* A library panel file is read by the Operator as the panel itself, and Grafana names the library panel from the
+  model's ``name`` (not its ``title``): without one it is stored as ``%!s(<nil>)``, and a dashboard cannot refer to it
+  by name. A dashboard panel that embeds one needs both the ``uid`` and the ``name``.
 * Grafana's dashboard grid is 24 columns wide. A row of panels that overlap, leave a gap or stop short of 24 columns
   leaves a hole in the dashboard.
 
@@ -31,6 +34,28 @@ def _uid_problem(where: str, uid) -> list:
 def check_dashboard_uid(source: str, dashboard: dict) -> tuple[list, list]:
     """A dashboard's ``uid`` may be at most 40 bytes."""
     return _uid_problem(source, dashboard.get("uid")), []
+
+
+def check_library_panel(source: str, model: dict) -> tuple[list, list]:
+    """A library panel model needs a ``name`` (the library panel's name) and a ``type`` (the panel's kind)."""
+    errors = []
+    if not isinstance(model.get("name"), str) or not model["name"].strip():
+        errors.append(f"{source}: library panel has no name; the Operator takes it from the model's name, not its title")
+    if not model.get("type"):
+        errors.append(f"{source}: library panel has no type")
+    return errors, []
+
+
+def check_library_references(source: str, dashboard: dict) -> tuple[list, list]:
+    """A dashboard panel that embeds a library panel names it by ``uid`` and ``name``."""
+    errors = []
+    for panel in walk_panels(dashboard.get("panels", [])):
+        if "libraryPanel" in panel:
+            reference = panel["libraryPanel"] if isinstance(panel["libraryPanel"], dict) else {}
+            missing = [key for key in ("uid", "name") if not reference.get(key)]
+            if missing:
+                errors.append(f"{source}: panel '{panel.get('title', panel.get('id', '?'))}' embeds a library panel without its {' and '.join(missing)}")
+    return errors, []
 
 
 def check_rule_uids(source: str, document: dict) -> tuple[list, list]:
@@ -130,17 +155,21 @@ def check_grid(source: str, dashboard: dict) -> tuple[list, list]:
 
 
 def read(root: Path, folder: Path = Path("observability")) -> tuple[list, list]:
-    """Run the file checks over every dashboard and alert file under ``root``/``folder``."""
+    """Run the file checks over every dashboard, library panel and alert file under ``root``/``folder``."""
     folder = root / folder
     errors, warnings = [], []
     dashboards = {}
     for path in sorted((folder / "dashboards").glob("*.json")):
         dashboard = json.loads(path.read_text(encoding="utf-8"))
         dashboards[dashboard.get("uid")] = {str(panel.get("id")) for panel in walk_panels(dashboard.get("panels", []))}
-        for check in (check_dashboard_uid, check_grid):
+        for check in (check_dashboard_uid, check_grid, check_library_references):
             found = check(path.name, dashboard)
             errors += found[0]
             warnings += found[1]
+    for path in sorted((folder / "library-panels").glob("*.json")):
+        found = check_library_panel(path.name, json.loads(path.read_text(encoding="utf-8")))
+        errors += found[0]
+        warnings += found[1]
     for path in sorted((folder / "alerts").glob("*.y*ml")):
         for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
             if isinstance(document, dict):

@@ -4,6 +4,8 @@ Two kinds of file are read, both as the repo keeps them:
 
 * ``dashboards/*.json``: raw Grafana dashboard JSON. Queries are the ``targets`` of every panel (rows nest
   panels) and the ``query`` of every template variable.
+* ``library-panels/*.json``: the model of a Grafana library panel as the Operator's ``GrafanaLibraryPanel`` takes it
+  (a bare panel, with a ``name``). Its ``targets`` are read like a dashboard panel's.
 * ``alerts/*.yaml``: ``GrafanaAlertRuleGroup`` custom resources of the Grafana Operator. Queries are the
   ``spec.rules[].data[]`` entries that are not server-side expressions (``datasourceUid: __expr__``).
 
@@ -75,6 +77,11 @@ def dashboard_queries(path: Path) -> list[Query]:
     return [*_panel_queries(path.name, dashboard), *_variable_queries(path.name, dashboard)]
 
 
+def library_panel_queries(path: Path) -> list[Query]:
+    """The queries of the library panel model at ``path``."""
+    return list(_panel_queries(path.name, {"panels": [json.loads(path.read_text(encoding="utf-8"))]}))
+
+
 def _rule_queries(source: str, rule: dict) -> Iterator[Query]:
     for entry in rule.get("data", []):
         uid = entry.get("datasourceUid")
@@ -94,11 +101,13 @@ def alert_queries(path: Path) -> list[Query]:
 
 
 def read(root: Path, folder: Path = Path("observability")) -> list[Query]:
-    """Every query under ``root``/``folder``, dashboards first, files in name order."""
+    """Every query under ``root``/``folder``: dashboards, library panels, then alerts, files in name order."""
     folder = root / folder
     queries = []
     for path in sorted((folder / "dashboards").glob("*.json")):
         queries += dashboard_queries(path)
+    for path in sorted((folder / "library-panels").glob("*.json")):
+        queries += library_panel_queries(path)
     for path in sorted((folder / "alerts").glob("*.y*ml")):
         queries += alert_queries(path)
     return queries
