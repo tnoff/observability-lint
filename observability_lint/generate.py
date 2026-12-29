@@ -16,7 +16,7 @@ import yaml
 from observability_lint.layout import GRID_WIDTH, UID_LIMIT
 
 PROMETHEUS = {"type": "prometheus", "uid": "mimir"}
-LOKI = {"type": "loki", "uid": "P8E80F9AEF21F6940"}
+LOKI = {"type": "loki", "uid": "loki"}
 TEMPO = {"type": "tempo", "uid": "tempo"}
 SUCCESS_THRESHOLD = 0.99
 # The panel a rule links to (``__dashboardUid__`` / ``__panelId__``, which Grafana needs together), by the kind of dashboard
