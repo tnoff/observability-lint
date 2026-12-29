@@ -18,6 +18,8 @@ def test_defaults_when_there_is_no_file(tmp_path):
                                              "traces_span_metrics_duration_count", "traces_span_metrics_duration_sum"}
     assert {"service_name", "span_name", "span_kind", "status_code"} <= settings.span_metrics.labels
     assert settings.datasources["mimir"] == "promql"
+    assert settings.datasources["loki"] == "logql"
+    assert settings.datasources["P8E80F9AEF21F6940"] == "logql"  # the uid Grafana generated, accepted until it is retired
 
 
 def test_everything_can_be_overridden_and_extra_labels_are_added(tmp_path):

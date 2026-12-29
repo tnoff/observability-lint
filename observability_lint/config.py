@@ -28,7 +28,8 @@ CONFIG = FOLDER / "lint.yaml"
 _PREFIX = "traces_span_metrics"
 _METRICS = ("calls", "duration_bucket", "duration_count", "duration_sum")
 _LABELS = ("service_name", "span_name", "span_kind", "status_code", "job", "collector_instance_id")
-_DATASOURCES = {"mimir": "promql", "tempo": "traceql", "P8E80F9AEF21F6940": "logql"}
+# `loki` is Loki's uid in docker-apps; the uid Grafana generated for it first stays accepted until every repo has moved.
+_DATASOURCES = {"mimir": "promql", "tempo": "traceql", "loki": "logql", "P8E80F9AEF21F6940": "logql"}
 _LANGUAGES = {"promql", "logql", "traceql"}
 
 

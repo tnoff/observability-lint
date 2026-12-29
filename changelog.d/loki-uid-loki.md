@@ -1,0 +1,1 @@
+Loki's datasource uid is `loki` (it was the uid Grafana generated for it, `P8E80F9AEF21F6940`), like `mimir` and `tempo`: the check accepts it as a LogQL datasource and the generated dashboards use it. The old uid is still accepted so a repository can move its references and bump this check in either order; it will be dropped once docker-apps no longer provisions it.
