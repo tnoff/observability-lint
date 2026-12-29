@@ -35,3 +35,25 @@ def test_serving_services_are_those_with_server_or_consumer_spans():
 def test_metrics_are_named_as_the_backend_names_them(tmp_path):
     loaded = [{"metrics": {"orders.placed": {"type": "counter"}, "plain": None}}, {"spans": {}}, {"metrics": None}]
     assert manifests.metrics(loaded) == {"orders_placed": {"type": "counter"}, "plain": {}}
+
+
+def test_a_metric_declared_in_several_manifests_keeps_every_manifests_label_values():
+    # discord-bot: seven pods each declare worker_healthy with the workers they run, and a dashboard for one pod must
+    # not be failed because another pod's manifest was read last.
+    first = {"metrics": {"worker_healthy": {"type": "gauge", "labels": {"worker": {"values": ["a", "b"]}}}}}
+    second = {"metrics": {"worker_healthy": {"type": "gauge", "labels": {"worker": {"values": ["b", "c"]}}}}}
+    assert manifests.metrics([first, second])["worker_healthy"]["labels"] == {"worker": {"values": ["a", "b", "c"]}}
+
+
+def test_a_label_without_values_in_any_manifest_is_not_limited_to_the_others_values():
+    bounded = {"metrics": {"m": {"labels": {"pod": {"values": ["a"]}}}}}
+    unbounded = {"metrics": {"m": {"labels": {"pod": {"unbounded": "a pod name"}}}}}
+    assert manifests.metrics([bounded, unbounded])["m"]["labels"] == {"pod": {"unbounded": "a pod name"}}
+    assert manifests.metrics([unbounded, bounded])["m"]["labels"] == {"pod": {"unbounded": "a pod name"}}
+
+
+def test_labels_declared_by_only_some_manifests_are_all_kept():
+    first = {"metrics": {"m": {"type": "gauge", "labels": {"zone": {"values": ["x"]}}}}}
+    second = {"metrics": {"m": {"labels": {"queue": None}}}}
+    third = {"metrics": {"m": None}}
+    assert manifests.metrics([first, second, third])["m"] == {"type": "gauge", "labels": {"zone": {"values": ["x"]}, "queue": {}}}
