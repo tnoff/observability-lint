@@ -30,10 +30,42 @@ def names(manifests: list[dict]) -> dict[str, set]:
             for section in SECTIONS}
 
 
+def _merge_labels(first: dict, second: dict) -> dict:
+    """The labels of one metric as two manifests declare them: every label, and a label's values are the union.
+
+    A label with no ``values`` in either manifest is open (an id, a name), so the other manifest's values must not
+    limit it.
+    """
+    merged = {label: spec or {} for label, spec in first.items()}
+    for label, spec in second.items():
+        spec = spec or {}
+        known = merged.get(label)
+        if known is None:
+            merged[label] = spec
+        elif "values" in known and "values" in spec:
+            merged[label] = {**spec, **known, "values": list(dict.fromkeys([*known["values"], *spec["values"]]))}
+        else:
+            merged[label] = {key: value for key, value in {**spec, **known}.items() if key != "values"}
+    return merged
+
+
 def metrics(manifests: list[dict]) -> dict[str, dict]:
-    """Each declared metric's entry by name, with ``.`` written as ``_`` as the metrics backend names it."""
-    return {name.replace(".", "_"): spec if isinstance(spec, dict) else {}
-            for manifest in manifests for name, spec in (manifest.get("metrics") or {}).items()}
+    """Each declared metric's entry by name, with ``.`` written as ``_`` as the metrics backend names it.
+
+    A metric several manifests declare (every pod of a monorepo declares ``worker_healthy``) is one entry: the first
+    manifest's keys, and the labels and label values of all of them.
+    """
+    found: dict[str, dict] = {}
+    for manifest in manifests:
+        for name, spec in (manifest.get("metrics") or {}).items():
+            spec = spec if isinstance(spec, dict) else {}
+            key = name.replace(".", "_")
+            if key not in found:
+                found[key] = spec
+                continue
+            labels = _merge_labels(found[key].get("labels") or {}, spec.get("labels") or {})
+            found[key] = {**spec, **found[key], **({"labels": labels} if labels else {})}
+    return found
 
 
 def services(manifests: list[dict]) -> set:
