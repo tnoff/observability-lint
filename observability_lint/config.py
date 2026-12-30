@@ -11,6 +11,10 @@ external_spans:                 # spans another service emits that this repo's q
   ingress-nginx: ["ingress eastbay"]
 datasources:                    # datasource uid -> promql | logql | traceql; added to the defaults
   mimir: promql
+catalog:                        # opt in to checking the alert rules and manifests against catalog-info.yaml
+  enabled: true
+  file: catalog-info.yaml       # default, relative to the repo root
+  level: warn                   # default: what a finding is, `warn` or `error`
 ```
 
 The defaults are the names the OpenTelemetry collector's ``spanmetrics`` connector gives its series and the labels
@@ -31,6 +35,7 @@ _LABELS = ("service_name", "span_name", "span_kind", "status_code", "job", "coll
 # `loki` is Loki's uid in docker-apps (Grafana generated P8E80F9AEF21F6940 for it first; that datasource is gone).
 _DATASOURCES = {"mimir": "promql", "tempo": "traceql", "loki": "logql"}
 _LANGUAGES = {"promql", "logql", "traceql"}
+_LEVELS = {"warn", "error"}
 
 
 class SpanMetrics(NamedTuple):
@@ -41,12 +46,21 @@ class SpanMetrics(NamedTuple):
     labels: frozenset
 
 
+class Catalog(NamedTuple):
+    """Whether to check the repo against its catalog file, which file, and whether a finding is a warning or an error."""
+    enabled: bool
+    file: str
+    level: str
+
+
 class Config(NamedTuple):
-    """The settings: the span-metrics declaration, which datasource uid speaks which query language, and the spans
-    of other services (``external_spans``: service name -> the span names this repo may read from it)."""
+    """The settings: the span-metrics declaration, which datasource uid speaks which query language, the spans
+    of other services (``external_spans``: service name -> the span names this repo may read from it), and the
+    catalog check (off unless the repo opts in)."""
     span_metrics: SpanMetrics
     datasources: dict
     external_spans: dict
+    catalog: Catalog = Catalog(False, "catalog-info.yaml", "warn")
 
 
 def _strings(section: dict, key: str, default: tuple) -> list:
@@ -81,6 +95,15 @@ def _external_spans(section) -> dict:
     return {service: frozenset(names) for service, names in section.items()}
 
 
+def _catalog(section) -> Catalog:
+    if not isinstance(section, dict):
+        raise ValueError(f"{CONFIG}: catalog must be a mapping")
+    enabled, file, level = section.get("enabled", False), section.get("file", "catalog-info.yaml"), section.get("level", "warn")
+    if not isinstance(enabled, bool) or not isinstance(file, str) or not file or level not in _LEVELS:
+        raise ValueError(f"{CONFIG}: catalog needs a boolean enabled, a non-empty file and a level of {' or '.join(sorted(_LEVELS))}")
+    return Catalog(enabled, file, level)
+
+
 def load(root: Path, folder: Path = FOLDER) -> Config:
     """The settings under ``root``/``folder``; the defaults when it has no ``lint.yaml``."""
     path = root / folder / "lint.yaml"
@@ -88,4 +111,4 @@ def load(root: Path, folder: Path = FOLDER) -> Config:
     if not isinstance(raw, dict):
         raise ValueError(f"{CONFIG} must be a mapping")
     return Config(_span_metrics(raw.get("span_metrics", {})), _datasources(raw.get("datasources", {})),
-                  _external_spans(raw.get("external_spans", {})))
+                  _external_spans(raw.get("external_spans", {})), _catalog(raw.get("catalog", {})))

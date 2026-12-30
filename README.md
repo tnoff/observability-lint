@@ -71,6 +71,32 @@ external_spans:
 
 A query on that `service_name` is not warned about, and its exact `span_name` must be one of the names listed.
 
+## Catalog
+
+A repo that keeps its own `catalog-info.yaml` can have its alert rules and manifests checked against it. It is off until
+the repo opts in, in `observability/lint.yaml`:
+
+```yaml
+catalog:
+  enabled: true
+  file: catalog-info.yaml   # default, relative to the repo root
+  level: warn               # default: findings are warnings; `error` makes them failures
+```
+
+It reads only what the repo can prove: its own file, never the Backstage API. A rule or manifest that names a Component the
+file does not define is not judged (the cluster-wide check reads the whole catalog), and a label that is a template
+(`{{ ... }}`) is not either. Findings:
+
+- a Component of the file has no `type`, `system`, `owner` or `lifecycle`;
+- a rule has no `system` or no `component` label;
+- a rule's `component` is a library: it has no workload to alert on, so the message names the Component that depends on it;
+- a rule's `component` is in the file and belongs to another system than the rule's `system` label;
+- a rule's `folderRef` is not `system-<system label>`, the Grafana folder of that system;
+- a manifest's `component` is not a Component of the file.
+
+Adopt it at the default level first: the findings print as warnings and nothing fails, so a repo sees what it has before
+it decides to make them errors.
+
 ## Reconciling with the backends
 
 `check` reads files. `reconcile` reads the running system, so a manifest that says one thing while the service does

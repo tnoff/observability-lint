@@ -174,3 +174,21 @@ def test_no_manifests_checks_a_folder_that_reads_other_components_telemetry(tmp_
 def test_no_manifests_still_checks_the_datasource(tmp_path, capsys):
     assert cli.main(system_folder(tmp_path, datasource="nope")) == 1
     assert "datasource 'nope' is not one of" in capsys.readouterr().out
+
+
+def catalog_repo(tmp_path, level):
+    repo(tmp_path, f"catalog: {{enabled: true, level: {level}}}\n", "up")
+    (tmp_path / "catalog-info.yaml").write_text(
+        "kind: Component\nmetadata: {name: a}\nspec: {type: service, owner: o, lifecycle: l}\n", encoding="utf-8")
+
+
+def test_catalog_findings_are_warnings_by_default(tmp_path, capsys):
+    catalog_repo(tmp_path, "warn")
+    assert cli.main(["check", str(tmp_path)]) == 0
+    assert "warning: component 'a' has no spec.system" in capsys.readouterr().out
+
+
+def test_catalog_findings_fail_the_check_at_level_error(tmp_path, capsys):
+    catalog_repo(tmp_path, "error")
+    assert cli.main(["check", str(tmp_path)]) == 1
+    assert "FAIL: component 'a' has no spec.system" in capsys.readouterr().out

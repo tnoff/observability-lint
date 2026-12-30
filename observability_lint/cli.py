@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from observability_lint import checks, config, generate, layout, manifests, queries, reconcile
+from observability_lint import catalog, checks, config, generate, layout, manifests, queries, reconcile
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -135,6 +135,12 @@ def _check(args) -> int:
     errors, warnings = errors + judged[0], warnings + judged[1]
     if loaded and (args.path / args.folder).is_dir():  # a repo that has not onboarded yet has no alerts to ask for
         warnings += checks.check_error_rates(manifests.serving_services(loaded), found_queries)[1]
+    if settings.catalog.enabled:
+        found = catalog.check(args.path, args.folder, settings.catalog, loaded)
+        if settings.catalog.level == "error":
+            errors = errors + found
+        else:
+            warnings = warnings + found
     for warning in warnings:
         print(f"warning: {warning}")
     for error in errors:
