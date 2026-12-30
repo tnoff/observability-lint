@@ -52,6 +52,10 @@ datasources:
     "external_spans: {ingress: a}\n",
     "external_spans: {ingress: []}\n",
     "external_spans: {ingress: [1]}\n",
+    "catalog: [a]\n",
+    "catalog: {enabled: yes please}\n",
+    "catalog: {file: ''}\n",
+    "catalog: {level: loud}\n",
 ])
 def test_a_malformed_file_is_a_value_error(tmp_path, text):
     write(tmp_path, text)
@@ -76,3 +80,9 @@ def test_the_settings_are_read_from_another_folder(tmp_path):
     (folder / "lint.yaml").write_text("span_metrics: {enabled: true}\n", encoding="utf-8")
     assert config.load(tmp_path, Path("observability/platform")).span_metrics.enabled
     assert not config.load(tmp_path).span_metrics.enabled
+
+
+def test_the_catalog_check_is_off_unless_the_repo_opts_in(tmp_path):
+    assert config.load(tmp_path).catalog == config.Catalog(False, "catalog-info.yaml", "warn")
+    write(tmp_path, "catalog: {enabled: true, file: docs/catalog.yaml, level: error}\n")
+    assert config.load(tmp_path).catalog == config.Catalog(True, "docs/catalog.yaml", "error")
