@@ -1,0 +1,1 @@
+The uid Grafana generated for Loki (`P8E80F9AEF21F6940`) is no longer accepted as a LogQL datasource: docker-apps no longer provisions it and every dashboard, library panel and alert rule in the tnoff repositories names `loki`. A query that still names the old uid fails with `datasource 'P8E80F9AEF21F6940' is not one of loki, mimir, tempo`.
