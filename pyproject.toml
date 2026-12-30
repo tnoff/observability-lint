@@ -23,7 +23,7 @@ observability-lint = "observability_lint.cli:main"
 [project.optional-dependencies]
 test = [
     "pytest==9.2.0",
-    "coverage==7.18.0",
+    "coverage==7.18.1",
     "tox==4.71.1",
     "pylint==4.2.1",
     "bandit==1.9.4",
