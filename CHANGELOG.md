@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.19.0] - 2026-12-30
+
+### Changed
+
+- Added an opt-in catalog check. A repo that sets `catalog: {enabled: true}` in `observability/lint.yaml` has its alert rules and manifests checked against its own `catalog-info.yaml`: a Component missing its `type`, `system`, `owner` or `lifecycle`; a rule with no `system` or `component` label; a rule whose `component` is a library (it has no workload to alert on, and the message names the Component that depends on it); a rule whose `component` is in the file but belongs to another system than the rule's `system` label; a rule whose `folderRef` is not `system-<system>`; and a manifest `component` the file does not define. Findings are warnings unless `catalog.level` is `error`, `catalog.file` names another file than `catalog-info.yaml`, a label that is a template is not judged, and a Component the repo's file does not define is not judged either, since only the cluster-wide check can see the rest of the catalog. Off by default, so no repo changes until it opts in.
+
 ## [0.18.0] - 2026-12-30
 
 ### Changed
